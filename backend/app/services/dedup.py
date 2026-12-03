@@ -376,6 +376,7 @@ async def _sync_documents(session: AsyncSession, *, tender_id: uuid.UUID, docume
             previous.is_current = False
 
         new_document = TenderDocument(
+            id=uuid.uuid4(),
             tender_id=tender_id,
             file_name=file_name,
             file_url=url,

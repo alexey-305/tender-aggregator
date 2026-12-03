@@ -143,3 +143,38 @@ async def test_same_document_url_with_changed_source_metadata_creates_new_versio
     assert versions[1].file_url == url
     assert versions[1].source_file_size == 120
     assert versions[1].source_document_date == "2026-12-02"
+
+
+
+@pytest.mark.asyncio
+async def test_two_revisions_in_one_source_batch_keep_the_version_chain(db_session):
+    tender = Tender(
+        registry_number=f"TEST-DOC-BATCH-{uuid.uuid4().hex[:8]}",
+        title="Поставка оборудования",
+        subject="Поставка оборудования",
+        law=TenderLaw.FZ_44,
+    )
+    db_session.add(tender)
+    await db_session.flush()
+
+    await _sync_documents(
+        db_session,
+        tender_id=tender.id,
+        documents=[
+            {"url": "https://example.test/one.pdf", "file_name": "ТЗ.pdf"},
+            {"url": "https://example.test/two.pdf", "file_name": "ТЗ.pdf"},
+        ],
+    )
+    await db_session.flush()
+    versions = (
+        await db_session.execute(
+            select(TenderDocument)
+            .where(TenderDocument.tender_id == tender.id)
+            .order_by(TenderDocument.version_number)
+        )
+    ).scalars().all()
+
+    assert len(versions) == 2
+    assert versions[0].version_number == 1
+    assert versions[1].version_number == 2
+    assert versions[1].previous_version_id == versions[0].id
