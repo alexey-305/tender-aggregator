@@ -29,7 +29,8 @@ export default function TenderListColumn({
   const [exportError, setExportError] = useState(null);
   const [exportColumns, setExportColumns] = useState([
     "registry_number", "law", "subject", "customer_name", "customer_inn",
-    "nmck", "submission_end_date", "procedure_type", "region",
+    "nmck", "submission_start_date", "submission_end_date", "procedure_type", "region",
+    "experience_required", "license_required", "additional_participant_requirements",
   ]);
   const selectedTenders = data.items.filter((item) => selectedIds.includes(item.id));
 
