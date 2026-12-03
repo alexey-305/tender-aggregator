@@ -255,7 +255,7 @@ def test_parse_223_notification_xml_extracts_core_fields():
     assert card.data["nmck"] == 78801.25
     assert card.data["currency"] == "RUB"
     assert card.data["region"] == "САРАТОВСКАЯ ОБЛАСТЬ"
-    assert card.data["status"] == TenderStatus.UNKNOWN
+    assert card.data["status"] == TenderStatus.PUBLISHED
     assert card.data["procedure_type"] == ProcedureType.SINGLE_SUPPLIER
 
 
