@@ -129,9 +129,10 @@ function describeFilters(filters) {
   if (filters.advance_percent_min != null) parts.push(`аванс от ${filters.advance_percent_min}%`);
   if (filters.bid_security_percent_min != null) parts.push(`обеспечение заявки от ${filters.bid_security_percent_min}%`);
   if (filters.contract_security_percent_min != null) parts.push(`обеспечение контракта от ${filters.contract_security_percent_min}%`);
-  if (filters.bid_security_percent_min != null) parts.push(`обеспечение заявки от ${filters.bid_security_percent_min}%`);
-  if (filters.contract_security_percent_min != null) parts.push(`обеспечение контракта от ${filters.contract_security_percent_min}%`);
   if (filters.payment_terms_contains) parts.push(`оплата: ${filters.payment_terms_contains}`);
+  if (filters.security_form_contains) parts.push(`форма обеспечения: ${filters.security_form_contains}`);
+  if (filters.national_regime?.length) parts.push(`национальный режим: ${filters.national_regime.join(", ")}`);
+  if (filters.submission_deadline_days != null) parts.push(`срок подачи: ${filters.submission_deadline_days} дн.`);
   if (filters.independent_guarantee) parts.push(`независимая гарантия: ${filters.independent_guarantee}`);
   if (filters.active_only) parts.push("только активные");
   return parts.join(" · ");
@@ -379,8 +380,6 @@ export default function SearchTemplatesPage() {
           <option value="has">Независимая гарантия — требуется</option>
           <option value="none">Независимая гарантия — не требуется</option>
         </select>
-        <input type="number" min="0" max="100" step="0.1" placeholder="Обеспечение заявки от (%)" value={form.bid_security_percent_min} onChange={set("bid_security_percent_min")} />
-        <input type="number" min="0" max="100" step="0.1" placeholder="Обеспечение контракта от (%)" value={form.contract_security_percent_min} onChange={set("contract_security_percent_min")} />
         <input type="number" min="0" max="100" step="0.1" placeholder="Обеспечение заявки от (%)" value={form.bid_security_percent_min} onChange={set("bid_security_percent_min")} />
         <input type="number" min="0" max="100" step="0.1" placeholder="Обеспечение контракта от (%)" value={form.contract_security_percent_min} onChange={set("contract_security_percent_min")} />
         <input type="text" placeholder="Условия оплаты содержат…" value={form.payment_terms_contains} onChange={set("payment_terms_contains")} />
