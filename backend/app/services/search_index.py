@@ -56,7 +56,11 @@ INDEX_MAPPING = {
         "properties": {
             "title": {"type": "text", "analyzer": "ru_text"},
             "subject": {"type": "text", "analyzer": "ru_text"},
+            "description": {"type": "text", "analyzer": "ru_text"},
             "customer_name": {"type": "text", "analyzer": "ru_text"},
+            "participant_requirements": {"type": "text", "analyzer": "ru_text"},
+            "advantages": {"type": "text", "analyzer": "ru_text"},
+            "delivery_address": {"type": "text", "analyzer": "ru_text"},
             # Текст, извлечённый из вложений закупки (п.7 ТЗ, OCR/извлечение) —
             # добавлено для полнотекстового поиска ПО ДОКУМЕНТАМ, не только по
             # названию/предмету закупки (отдельное, явно отмеченное пользователем
@@ -186,7 +190,11 @@ async def index_tender(
             body={
                 "title": tender.title,
                 "subject": tender.subject,
+                "description": tender.description,
                 "customer_name": customer_name,
+                "participant_requirements": tender.participant_requirements,
+                "advantages": tender.advantages,
+                "delivery_address": tender.delivery_address,
                 "documents_text": documents_text,
                 "registry_number": tender.registry_number,
                 "law": tender.law.value if tender.law else None,
@@ -266,7 +274,11 @@ async def search_tenders(
             {
                 "multi_match": {
                     "query": q,
-                    "fields": ["title^2", "subject", "customer_name", "documents_text"],
+                    "fields": [
+                        "title^2", "subject", "description", "customer_name",
+                        "documents_text", "participant_requirements", "advantages",
+                        "delivery_address", "payment_terms", "bid_security_form", "contract_security_form",
+                    ],
                     "fuzziness": "AUTO",
                 }
             }
@@ -343,7 +355,8 @@ async def search_template_ids(filters: dict[str, Any], *, limit: int = 10000) ->
 
     mode = filters.get("match_mode", "any")
     fields = [
-        "title^3", "subject^2", "customer_name", "documents_text",
+        "title^3", "subject^2", "description", "customer_name", "documents_text",
+        "participant_requirements", "advantages", "delivery_address",
         "payment_terms", "bid_security_form", "contract_security_form",
     ]
     must = []

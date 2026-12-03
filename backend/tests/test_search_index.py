@@ -154,3 +154,15 @@ def test_search_synonym_expansion_is_controlled_and_deduplicated():
         "Насосное оборудование", "насосы", "насосная станция"
     ]
     assert expand_search_term("неизвестный термин") == ["неизвестный термин"]
+
+
+
+def test_index_mapping_includes_all_tender_text_fields():
+    from app.services.search_index import INDEX_MAPPING
+
+    properties = INDEX_MAPPING["mappings"]["properties"]
+    for field in (
+        "title", "subject", "description", "customer_name", "documents_text",
+        "participant_requirements", "advantages", "delivery_address", "payment_terms",
+    ):
+        assert properties[field]["type"] == "text"
