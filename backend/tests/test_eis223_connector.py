@@ -349,7 +349,8 @@ def test_parse_223_notification_xml_extracts_platform_and_href():
     )
     assert card.data["href_etp"] == card.data["href"]
     assert card.data["href_eis"] == (
-        "https://223.rts-tender.ru/supplier/auction/Trade/View.aspx?Id=4125569"
+        "https://lk.zakupki.gov.ru/223/purchase/private/purchase/notice-info/"
+        "details.html?noticeInfoId=20569460"
     )
 
 
