@@ -1,0 +1,280 @@
+"""
+Полнотекстовый поиск через OpenSearch (п.6 ТЗ).
+
+Если кластер OpenSearch недоступен (не поднят docker-compose, сеть и т.п.),
+индексация и поиск явно поднимают IndexUnavailableError — вызывающий код
+(роутер /api/tenders) обязан сам решить, что делать: откатиться на
+упрощённый поиск по Postgres и ЧЕСТНО пометить это в ответе полем
+search_engine, а не молча показать то же самое, выдав это за полнотекстовый
+поиск с морфологией и ранжированием, которого на самом деле не было.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import aiohttp
+from opensearchpy import AsyncOpenSearch
+from opensearchpy.exceptions import OpenSearchException
+
+# OpenSearchException покрывает ошибки самого протокола (кластер ответил, но
+# с ошибкой), но не связывает сам транспорт: если кластера вообще нет на
+# месте (не поднят docker-compose, другой хост и т.п.), aiohttp падает ДО
+# того, как opensearch-py успевает что-либо обернуть, и бросает
+# aiohttp.ClientError (конкретно — ClientConnectorError) напрямую. Раньше
+# это ловилось только там, где вызывающий код сам перехватывал широкое
+# Exception; index_tender/ensure_index этого не делали и падали наружу —
+# обнаружено вживую на первом реальном прогоне sync.py без поднятого
+# OpenSearch.
+_TRANSPORT_ERRORS = (OpenSearchException, aiohttp.ClientError)
+
+from app.config import get_settings
+from app.models import Tender
+
+logger = logging.getLogger("search_index")
+
+INDEX_NAME = "tenders"
+
+INDEX_MAPPING = {
+    "settings": {
+        "analysis": {
+            "analyzer": {
+                "ru_text": {
+                    "type": "custom",
+                    "tokenizer": "standard",
+                    "filter": ["lowercase", "ru_stop", "ru_stemmer"],
+                }
+            },
+            "filter": {
+                "ru_stop": {"type": "stop", "stopwords": "_russian_"},
+                "ru_stemmer": {"type": "stemmer", "language": "russian"},
+            },
+        }
+    },
+    "mappings": {
+        "properties": {
+            "title": {"type": "text", "analyzer": "ru_text"},
+            "subject": {"type": "text", "analyzer": "ru_text"},
+            "customer_name": {"type": "text", "analyzer": "ru_text"},
+            # Текст, извлечённый из вложений закупки (п.7 ТЗ, OCR/извлечение) —
+            # добавлено для полнотекстового поиска ПО ДОКУМЕНТАМ, не только по
+            # названию/предмету закупки (отдельное, явно отмеченное пользователем
+            # как критически важное требование спецификации). Заполняется не при
+            # первичной индексации тендера (документы ещё не обработаны на тот
+            # момент), а отдельным частичным обновлением из
+            # document_processing.py, когда Celery-задача заканчивает
+            # OCR/извлечение текста вложения — см. reindex_tender_documents_text().
+            "documents_text": {"type": "text", "analyzer": "ru_text"},
+            "registry_number": {"type": "keyword"},
+            "law": {"type": "keyword"},
+            "status": {"type": "keyword"},
+            "region": {"type": "keyword"},
+            "okpd2": {"type": "keyword"},
+            "nmck": {"type": "double"},
+            "submission_end_date": {"type": "date"},
+        }
+    },
+}
+
+
+class IndexUnavailableError(RuntimeError):
+    pass
+
+
+async def build_documents_text(session: Any, tender_id: Any) -> str | None:
+    """
+    Склеивает extracted_text всех обработанных (is_indexed=True) вложений
+    закупки в одну строку для поля documents_text. None, если ни одно
+    вложение ещё не дало текста (честно — не пустая строка, чтобы не
+    маскировать "текста ещё нет" под "текст пустой").
+    """
+    from sqlalchemy import select
+
+    from app.models import TenderDocument
+
+    rows = (
+        await session.execute(
+            select(TenderDocument.extracted_text).where(
+                TenderDocument.tender_id == tender_id,
+                TenderDocument.is_indexed.is_(True),
+                TenderDocument.extracted_text.is_not(None),
+            )
+        )
+    ).scalars().all()
+    texts = [t for t in rows if t]
+    return "\n\n".join(texts) if texts else None
+
+
+async def is_available() -> bool:
+    """
+    Дешёвая разовая проверка доступности OpenSearch (ping с коротким
+    таймаутом). Добавлено после живого случая (2026-11-27): sync.py раньше
+    вызывал index_tender() отдельно на КАЖДОЙ записи синка, и если OpenSearch
+    не поднят, каждая такая попытка честно падала в IndexUnavailableError, но
+    создание нового aiohttp-клиента + соединение на каждую из сотен записей
+    ощутимо замедляло весь прогон (многочасовой бэкфилл при неработающем
+    OpenSearch). Теперь sync.py проверяет доступность ОДИН раз в начале
+    прогона и, если недоступен, не делает по индексации вообще ни одной
+    попытки — вместо сотен одинаковых медленных обращений.
+    """
+    client = _client()
+    try:
+        return bool(await client.ping())
+    except _TRANSPORT_ERRORS:
+        return False
+    finally:
+        await client.close()
+
+
+def _client() -> AsyncOpenSearch:
+    settings = get_settings()
+    return AsyncOpenSearch(hosts=[settings.opensearch_url], use_ssl=False, verify_certs=False)
+
+
+async def ensure_index() -> None:
+    client = _client()
+    try:
+        exists = await client.indices.exists(index=INDEX_NAME)
+        if not exists:
+            await client.indices.create(index=INDEX_NAME, body=INDEX_MAPPING)
+    except _TRANSPORT_ERRORS as exc:
+        raise IndexUnavailableError(f"OpenSearch недоступен: {exc}") from exc
+    finally:
+        await client.close()
+
+
+async def index_tender(
+    tender: Tender, *, customer_name: str | None = None, documents_text: str | None = None
+) -> None:
+    """
+    customer_name передаётся явным параметром, а не читается через
+    tender.customer — обращение к ленивой relationship вне активного
+    eager-load вызывает SQLAlchemy MissingGreenlet под asyncpg (подтверждено
+    вживую: на первом реальном прогоне sync.py с заказчиком, у которого
+    реально заполнен customer_id, лежало именно здесь). Вызывающий код
+    (app/sync.py) достаёт имя отдельным запросом в той же сессии, пока она
+    ещё открыта.
+
+    documents_text — необязательный параметр: при первичной индексации (сразу
+    после сохранения тендера в sync.py) текста вложений ещё нет — документы
+    обрабатываются отдельной Celery-задачей позже. Если не передан, поле в
+    OpenSearch остаётся пустым до первого reindex_tender_documents_text().
+    """
+    client = _client()
+    try:
+        await client.index(
+            index=INDEX_NAME,
+            id=str(tender.id),
+            body={
+                "title": tender.title,
+                "subject": tender.subject,
+                "customer_name": customer_name,
+                "documents_text": documents_text,
+                "registry_number": tender.registry_number,
+                "law": tender.law.value if tender.law else None,
+                "status": tender.status.value if tender.status else None,
+                "region": tender.region,
+                "okpd2": tender.okpd2,
+                "nmck": float(tender.nmck) if tender.nmck is not None else None,
+                "submission_end_date": tender.submission_end_date.isoformat()
+                if tender.submission_end_date
+                else None,
+            },
+            refresh=True,
+        )
+    except _TRANSPORT_ERRORS as exc:
+        raise IndexUnavailableError(f"OpenSearch недоступен: {exc}") from exc
+    finally:
+        await client.close()
+
+
+async def reindex_tender_documents_text(tender_id: str, documents_text: str | None) -> None:
+    """
+    Частичное обновление ТОЛЬКО поля documents_text для уже существующей (или
+    ещё не существующей) записи тендера в OpenSearch — вызывается из
+    document_processing.py после того, как Celery-задача извлекла текст
+    очередного вложения, а не из sync.py (на момент первичной индексации
+    вложения ещё не обработаны).
+
+    doc_as_upsert=True: если записи тендера в индексе ещё нет (документ
+    обработался раньше, чем прошла первичная индексация тендера — редкая, но
+    не невозможная гонка), создаём честную частичную запись с одним
+    заполненным полем, а не падаем. Остальные поля дозаполнит обычная
+    индексация из sync.py, которая использует полный index() и перезапишет
+    документ целиком.
+    """
+    client = _client()
+    try:
+        await client.update(
+            index=INDEX_NAME,
+            id=tender_id,
+            body={"doc": {"documents_text": documents_text}, "doc_as_upsert": True},
+            refresh=True,
+        )
+    except _TRANSPORT_ERRORS as exc:
+        raise IndexUnavailableError(f"OpenSearch недоступен: {exc}") from exc
+    finally:
+        await client.close()
+
+
+async def search_tenders(
+    *, q: str | None, law: str | None = None, region: str | None = None, page: int = 1, page_size: int = 25
+) -> dict[str, Any]:
+    client = _client()
+    must: list[dict] = []
+    filters: list[dict] = []
+
+    if q:
+        # documents_text включён в поиск сознательно с меньшим весом (без
+        # буста) относительно title/subject — совпадение в самом названии
+        # закупки обычно более релевантно, чем совпадение где-то в тексте
+        # вложенного файла, но само вложение теперь ТОЖЕ ищется, а не
+        # игнорируется (п. "критически важная функциональность" из
+        # пользовательской спецификации).
+        must.append(
+            {
+                "multi_match": {
+                    "query": q,
+                    "fields": ["title^2", "subject", "customer_name", "documents_text"],
+                    "fuzziness": "AUTO",
+                }
+            }
+        )
+    if law:
+        filters.append({"term": {"law": law}})
+    if region:
+        filters.append({"term": {"region": region}})
+
+    body = {
+        "query": {"bool": {"must": must or [{"match_all": {}}], "filter": filters}},
+        "from": (page - 1) * page_size,
+        "size": page_size,
+    }
+    if q:
+        # Подсветка совпадения внутри текста документа — иначе в выдаче
+        # непонятно, ПОЧЕМУ закупка нашлась (в самом названии её может не
+        # быть вообще, совпадение только в приложенном файле).
+        body["highlight"] = {
+            "fields": {"documents_text": {"fragment_size": 200, "number_of_fragments": 1}}
+        }
+
+    try:
+        response = await client.search(index=INDEX_NAME, body=body)
+    except _TRANSPORT_ERRORS as exc:
+        raise IndexUnavailableError(f"OpenSearch недоступен: {exc}") from exc
+    finally:
+        await client.close()
+
+    hits = response["hits"]
+    document_snippets: dict[str, str] = {}
+    for hit in hits["hits"]:
+        fragments = hit.get("highlight", {}).get("documents_text")
+        if fragments:
+            document_snippets[hit["_id"]] = fragments[0]
+
+    return {
+        "total": hits["total"]["value"],
+        "ids": [hit["_id"] for hit in hits["hits"]],
+        "document_snippets": document_snippets,
+    }

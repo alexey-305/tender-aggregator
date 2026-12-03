@@ -1,0 +1,178 @@
+"""
+Реальный тест полного пайплайна обработки вложения (скачать -> распознать
+текст -> сохранить) против настоящего Postgres и настоящей сети — без
+моков. zakupki.gov.ru из песочницы недоступен (см. остальной проект), но
+transport-слой (EisClient.download — curl + заголовок individualPerson_token)
+не завязан на конкретный домен, поэтому поднимаем настоящий локальный
+HTTP-сервер и скачиваем с него по-настоящему: curl реально делает TCP-запрос
+на 127.0.0.1, а не возвращает заранее заготовленный ответ.
+"""
+
+from __future__ import annotations
+
+import http.server
+import io
+import threading
+
+import openpyxl
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from app.config import get_settings
+from app.database import get_db
+from app.main import app
+from app.models import Tender, TenderDocument, TenderLaw
+from app.services.document_processing import process_document, process_pending_documents
+
+
+@pytest.fixture
+def local_file_server(tmp_path):
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.append(["Позиция", "Цена"])
+    sheet.append(["Ноутбук", 89990])
+    file_path = tmp_path / "nmck.xlsx"
+    workbook.save(file_path)
+
+    handler = http.server.SimpleHTTPRequestHandler
+
+    class _Handler(handler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(tmp_path), **kwargs)
+
+        def log_message(self, format, *args):  # noqa: A002 - сигнатура стандартной библиотеки
+            pass  # тихо — не засорять вывод pytest
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = server.server_address[1]
+        yield f"http://127.0.0.1:{port}/nmck.xlsx"
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+
+
+@pytest.fixture(autouse=True)
+def _ensure_curl_transport(monkeypatch):
+    # process_document идёт через EisClient.download, которому нужны
+    # EIS_TOKEN и EIS_CURL_BINARY (см. _require_transport) — токен для
+    # настоящего zakupki.gov.ru здесь не нужен (локальный сервер его не
+    # проверяет), но сам EisClient требует, чтобы он был непустым.
+    get_settings.cache_clear()
+    monkeypatch.setenv("EIS_TOKEN", "test-token-for-local-http-fixture")
+    monkeypatch.setenv("EIS_CURL_BINARY", "curl")
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_process_document_downloads_and_extracts_text(db_session, local_file_server):
+    tender = Tender(
+        registry_number="TEST-DOC-0000000001",
+        title="Поставка ноутбуков",
+        subject="Поставка ноутбуков",
+        law=TenderLaw.FZ_44,
+    )
+    db_session.add(tender)
+    await db_session.flush()
+
+    document = TenderDocument(
+        tender_id=tender.id,
+        file_name="nmck.xlsx",
+        file_url=local_file_server,
+        document_type="Обоснование начальной (максимальной) цены контракта",
+    )
+    db_session.add(document)
+    await db_session.flush()
+
+    ok = await process_document(db_session, document)
+
+    assert ok is True
+    assert document.is_indexed is True
+    assert document.extracted_text is not None
+    assert "Ноутбук" in document.extracted_text
+    assert "89990" in document.extracted_text
+
+
+@pytest.mark.asyncio
+async def test_process_pending_documents_processes_only_unindexed(db_session, local_file_server):
+    tender = Tender(
+        registry_number="TEST-DOC-0000000002",
+        title="Поставка ноутбуков 2",
+        subject="Поставка ноутбуков 2",
+        law=TenderLaw.FZ_44,
+    )
+    db_session.add(tender)
+    await db_session.flush()
+
+    pending_doc = TenderDocument(
+        tender_id=tender.id, file_name="nmck.xlsx", file_url=local_file_server, is_indexed=False
+    )
+    already_done_doc = TenderDocument(
+        tender_id=tender.id,
+        file_name="old.xlsx",
+        file_url="http://example.invalid/old.xlsx",
+        is_indexed=True,
+        extracted_text="уже обработан раньше",
+    )
+    db_session.add_all([pending_doc, already_done_doc])
+    await db_session.flush()
+
+    # process_pending_documents теперь ещё и пытается переиндексировать
+    # documents_text в OpenSearch для каждой затронутой закупки (полнотекстовый
+    # поиск по вложениям) — в песочнице OpenSearch не поднят, и это должно
+    # honestly заканчиваться предупреждением в лог, а не падением всей задачи
+    # (иначе один недоступный OpenSearch ломал бы сохранение уже извлечённого
+    # текста в Postgres, которое к этому моменту уже закоммичено).
+    processed = await process_pending_documents(db_session)
+
+    assert processed == 1
+    assert pending_doc.is_indexed is True
+    assert "Ноутбук" in pending_doc.extracted_text
+    # уже обработанный документ process_pending_documents не должен был трогать повторно
+    assert already_done_doc.extracted_text == "уже обработан раньше"
+
+
+@pytest.mark.asyncio
+async def test_documents_endpoint_returns_truncated_preview(db_session):
+    tender = Tender(
+        registry_number="TEST-DOC-0000000003",
+        title="Поставка ноутбуков 3",
+        subject="Поставка ноутбуков 3",
+        law=TenderLaw.FZ_44,
+    )
+    db_session.add(tender)
+    await db_session.flush()
+
+    long_text = "А" * 600
+    document = TenderDocument(
+        tender_id=tender.id,
+        file_name="tz.docx",
+        file_url="https://example.invalid/tz.docx",
+        document_type="Описание объекта закупки",
+        is_indexed=True,
+        extracted_text=long_text,
+    )
+    db_session.add(document)
+    await db_session.flush()
+
+    async def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.get(f"/api/tenders/{tender.id}/documents")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body) == 1
+    assert body[0]["file_name"] == "tz.docx"
+    assert body[0]["is_indexed"] is True
+    assert len(body[0]["extracted_text_preview"]) == 501  # 500 символов + "…"
+    assert body[0]["extracted_text_preview"].endswith("…")

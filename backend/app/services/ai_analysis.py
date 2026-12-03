@@ -1,0 +1,294 @@
+"""
+ИИ-анализ документации закупки (раздел 14 ТЗ, Этап 12).
+
+Берёт уже извлечённый текст вложений (TenderDocument.extracted_text, заполняется
+Этапом 7 — документы + OCR) и отправляет его модели с просьбой вернуть
+структурированный отчёт: требования, риски, обеспечение, сроки и т.д. — КАЖДОЕ
+поле обязано нести ссылку на документ-источник (п.14 ТЗ, "критически важно":
+нельзя представлять как факт то, чего модель сама не вычитала из конкретного
+файла). Формат ответа модели жёстко задан промптом и проверяется при разборе:
+поле без ссылки на источник или ссылка на несуществующий документ — это
+честная ошибка разбора (AIAnalysisError), а не тихо принятый "почти правильный"
+отчёт.
+
+Если ключ API не задан или сам вызов модели падает (сеть, лимиты, невалидный
+ключ) — поднимается AIServiceUnavailableError, вызывающий код обязан показать
+это честно, а не выдать пустой/фейковый отчёт.
+
+Собственно HTTP-клиент к модели инкапсулирован в get_ai_client(), чтобы тесты
+могли подменить его стабом и проверить весь путь (промпт -> разбор ответа ->
+запись AIReport/AIChatMessage) без реального сетевого вызова и без API-ключа
+(честно отражено в тестах и в README: сама отправка реального запроса модели
+живьём в песочнице не проверялась — для неё нужен настоящий ключ).
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.config import get_settings
+from app.models import AIChatMessage, AIReport, Tender, TenderDocument
+
+REPORT_SYSTEM_PROMPT = """\
+Ты — ассистент по анализу документации государственных/коммерческих закупок \
+(44-ФЗ/223-ФЗ). Тебе дан текст, извлечённый из документов одной конкретной \
+закупки (техническое задание, проект контракта, извещение и т.п.), каждый \
+блок помечен тегом вида [DOC id="<uuid>" name="<имя файла>"].
+
+Верни ЧИСТЫЙ JSON (без markdown-обёртки, без пояснений вне JSON) со следующей \
+структурой:
+{
+  "summary": "краткое резюме предмета закупки, 2-4 предложения",
+  "requirements": [
+    {"text": "конкретное требование к участнику/товару/услуге",
+     "source_document_id": "<uuid документа, из которого это требование>",
+     "quote": "короткая дословная цитата-подтверждение из этого документа"}
+  ],
+  "risks": [
+    {"text": "конкретный риск для участника (формулировки, допускающие \
+отклонение заявки, нестандартные сроки, завышенные требования к опыту и т.п.)",
+     "source_document_id": "<uuid документа>",
+     "quote": "короткая дословная цитата-подтверждение"}
+  ],
+  "key_dates": [
+    {"text": "что за дата/срок", "value": "дата или срок как написано в \
+документе", "source_document_id": "<uuid документа>", "quote": "цитата"}
+  ],
+  "security": [
+    {"text": "требование по обеспечению заявки/контракта (сумма, форма)",
+     "source_document_id": "<uuid документа>", "quote": "цитата"}
+  ]
+}
+
+КРИТИЧЕСКИ ВАЖНО: каждый элемент requirements/risks/key_dates/security обязан \
+иметь source_document_id, РЕАЛЬНО присутствующий среди переданных тебе [DOC id=...], \
+и quote — дословную (или близкую к дословной) цитату, которую действительно можно \
+найти в тексте этого документа. Не придумывай требований и рисков, которых нет \
+в тексте. Если по какой-то категории в документах ничего нет — верни для неё \
+пустой список, а не выдуманные пункты."""
+
+CHAT_SYSTEM_PROMPT = """\
+Ты продолжаешь разговор с пользователем по уже сформированному отчёту об \
+анализе документации закупки (JSON отчёта передан ниже). Отвечай по существу, \
+опираясь на отчёт и на исходные документы, которые ты уже видел. Если ответа \
+на вопрос в документах нет — честно скажи, что это не следует из переданных \
+документов, не придумывай."""
+
+
+class AIAnalysisError(RuntimeError):
+    """Модель вернула ответ, который не удалось честно разобрать (не JSON,
+    отсутствуют обязательные поля, ссылка на несуществующий документ и т.п.)."""
+
+
+class AIServiceUnavailableError(RuntimeError):
+    """Нет ключа API либо сам вызов модели не удался (сеть/лимиты/авторизация)."""
+
+
+@dataclass
+class _ModelReply:
+    text: str
+    model_version: str
+
+
+class AIClient(Protocol):
+    async def complete(self, *, system: str, messages: list[dict[str, str]]) -> _ModelReply: ...
+
+
+class AnthropicAIClient:
+    """Реальный клиент — тонкая обёртка над anthropic.AsyncAnthropic."""
+
+    def __init__(self, api_key: str, model: str) -> None:
+        self._api_key = api_key
+        self._model = model
+
+    async def complete(self, *, system: str, messages: list[dict[str, str]]) -> _ModelReply:
+        try:
+            import anthropic
+        except ImportError as exc:  # pragma: no cover - зависимость всегда в requirements.txt
+            raise AIServiceUnavailableError(
+                "Пакет anthropic не установлен (pip install anthropic)"
+            ) from exc
+
+        client = anthropic.AsyncAnthropic(api_key=self._api_key)
+        try:
+            response = await client.messages.create(
+                model=self._model,
+                max_tokens=4096,
+                system=system,
+                messages=messages,
+            )
+        except anthropic.APIError as exc:
+            raise AIServiceUnavailableError(f"Ошибка обращения к модели: {exc}") from exc
+        finally:
+            await client.close()
+
+        text = "".join(block.text for block in response.content if getattr(block, "type", None) == "text")
+        return _ModelReply(text=text, model_version=response.model)
+
+
+def get_ai_client() -> AIClient:
+    settings = get_settings()
+    if not settings.ai_api_key:
+        raise AIServiceUnavailableError(
+            "AI_API_KEY не задан — получите ключ на console.anthropic.com и укажите в .env"
+        )
+    return AnthropicAIClient(api_key=settings.ai_api_key, model=settings.ai_model)
+
+
+def _doc_block(doc: TenderDocument, remaining_budget: int) -> str:
+    text = (doc.extracted_text or "").strip()
+    if len(text) > remaining_budget:
+        text = text[:remaining_budget] + "\n[...обрезано по лимиту контекста...]"
+    return f'[DOC id="{doc.id}" name="{doc.file_name}"]\n{text}\n[/DOC]'
+
+
+def _build_documents_context(documents: list[TenderDocument], max_chars: int) -> str:
+    blocks: list[str] = []
+    budget = max_chars
+    for doc in documents:
+        if not doc.extracted_text or budget <= 0:
+            continue
+        block = _doc_block(doc, budget)
+        blocks.append(block)
+        budget -= len(block)
+    return "\n\n".join(blocks)
+
+
+def _parse_report_json(raw_text: str, known_document_ids: set[uuid.UUID]) -> dict[str, Any]:
+    stripped = raw_text.strip()
+    if stripped.startswith("```"):
+        # Модели иногда всё равно оборачивают в markdown-код, несмотря на
+        # промпт — снимаем обёртку честно, а не падаем на ровном месте.
+        stripped = stripped.strip("`")
+        if stripped.startswith("json"):
+            stripped = stripped[len("json") :]
+        stripped = stripped.strip()
+
+    try:
+        data = json.loads(stripped)
+    except json.JSONDecodeError as exc:
+        raise AIAnalysisError(f"Ответ модели не является валидным JSON: {exc}. Ответ: {raw_text[:500]!r}") from exc
+
+    if not isinstance(data, dict):
+        raise AIAnalysisError(f"Ожидался JSON-объект, получено: {type(data).__name__}")
+
+    required_keys = {"summary", "requirements", "risks", "key_dates", "security"}
+    missing = required_keys - data.keys()
+    if missing:
+        raise AIAnalysisError(f"В ответе модели отсутствуют обязательные поля: {sorted(missing)}")
+
+    for category in ("requirements", "risks", "key_dates", "security"):
+        items = data[category]
+        if not isinstance(items, list):
+            raise AIAnalysisError(f"Поле '{category}' должно быть списком, получено: {type(items).__name__}")
+        for item in items:
+            if "source_document_id" not in item:
+                raise AIAnalysisError(f"Элемент в '{category}' без source_document_id: {item}")
+            try:
+                doc_id = uuid.UUID(str(item["source_document_id"]))
+            except ValueError as exc:
+                raise AIAnalysisError(
+                    f"source_document_id не является UUID в '{category}': {item['source_document_id']!r}"
+                ) from exc
+            if doc_id not in known_document_ids:
+                raise AIAnalysisError(
+                    f"Элемент в '{category}' ссылается на документ {doc_id}, не входящий в переданные "
+                    "модели документы этой закупки — это либо выдумка модели, либо баг разбора"
+                )
+
+    return data
+
+
+async def generate_ai_report(
+    session: AsyncSession, *, tender_id: uuid.UUID, client: AIClient | None = None
+) -> AIReport:
+    # session.get(..., options=[selectinload(...)]) не годится здесь: если
+    # Tender уже попал в identity map этой же сессии раньше (типичная ситуация
+    # в тестах и при повторном использовании сессии в рамках запроса) —
+    # session.get() отдаёт закэшированный объект БЕЗ применения options и без
+    # обращения к БД, а Tender.documents потом лениво подгружается вне
+    # greenlet-контекста -> MissingGreenlet. select(...).options(...) всегда
+    # делает честный запрос с eager load, которому можно доверять.
+    result = await session.execute(
+        select(Tender).where(Tender.id == tender_id).options(selectinload(Tender.documents))
+    )
+    tender = result.scalar_one_or_none()
+    if tender is None:
+        raise ValueError(f"Закупка {tender_id} не найдена")
+
+    documents = [doc for doc in tender.documents if doc.extracted_text]
+    if not documents:
+        raise AIAnalysisError(
+            "Нет ни одного документа с извлечённым текстом для этой закупки — "
+            "дождитесь обработки вложений (Этап 7, process_pending_documents_task) "
+            "либо убедитесь, что вложения вообще есть"
+        )
+
+    settings = get_settings()
+    context = _build_documents_context(documents, settings.ai_max_context_chars)
+    known_document_ids = {doc.id for doc in documents}
+
+    ai_client = client or get_ai_client()
+    user_message = (
+        f"Предмет закупки: {tender.subject}\n\nДокументы:\n\n{context}"
+    )
+    reply = await ai_client.complete(
+        system=REPORT_SYSTEM_PROMPT,
+        messages=[{"role": "user", "content": user_message}],
+    )
+    structured_result = _parse_report_json(reply.text, known_document_ids)
+
+    report = AIReport(
+        tender_id=tender_id,
+        model_provider="anthropic",
+        model_version=reply.model_version,
+        structured_result=structured_result,
+    )
+    session.add(report)
+    await session.flush()
+    return report
+
+
+async def continue_ai_chat(
+    session: AsyncSession,
+    *,
+    report_id: uuid.UUID,
+    user_id: uuid.UUID | None,
+    content: str,
+    client: AIClient | None = None,
+) -> AIChatMessage:
+    result = await session.execute(
+        select(AIReport).where(AIReport.id == report_id).options(selectinload(AIReport.messages))
+    )
+    report = result.scalar_one_or_none()
+    if report is None:
+        raise ValueError(f"Отчёт {report_id} не найден")
+
+    user_turn = AIChatMessage(report_id=report_id, user_id=user_id, role="user", content=content)
+    session.add(user_turn)
+    await session.flush()
+
+    history = sorted(report.messages + [user_turn], key=lambda m: m.created_at)
+    messages = [{"role": m.role, "content": m.content} for m in history]
+
+    system = f"{CHAT_SYSTEM_PROMPT}\n\nОтчёт:\n{json.dumps(report.structured_result, ensure_ascii=False)}"
+
+    ai_client = client or get_ai_client()
+    reply = await ai_client.complete(system=system, messages=messages)
+
+    assistant_turn = AIChatMessage(
+        report_id=report_id,
+        user_id=None,
+        role="assistant",
+        content=reply.text,
+    )
+    session.add(assistant_turn)
+    await session.flush()
+    return assistant_turn

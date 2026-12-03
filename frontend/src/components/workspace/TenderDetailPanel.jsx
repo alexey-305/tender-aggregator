@@ -1,0 +1,555 @@
+import { useEffect, useState } from "react";
+import { api, ApiError } from "../../api/client.js";
+import { STATUS_LABELS } from "../WorkboardColumn.jsx";
+import LabelChips from "../LabelChips.jsx";
+import { formatMoney, formatDate, formatDateTime, daysLeftLabel } from "../../utils/format.js";
+
+// Правая колонка — ровно половина ширины экрана (workspace__detail в
+// styles.css), карточка закупки, вдохновлённая Тендерпланом, но не копия
+// 1:1 — порядок блоков построен по значимости информации сверху вниз, и
+// (по просьбе пользователя — промт на основе DeepSeek) зависит от того,
+// 44-ФЗ закупка или нет: тип берём из уже надёжного поля `tender.law`
+// (реальный enum TenderLaw из источника — EIS честно его парсит), а не
+// по числу цифр в номере извещения, как предлагал исходный промт — это
+// менее надёжная эвристика при уже существующем точном поле.
+//
+// Порядок блоков:
+//  44-ФЗ: ключевые факты → заказчик/место поставки → лоты → обеспечение →
+//         график дат → описание → требования → ПРЕИМУЩЕСТВА (только 44-ФЗ,
+//         ч. 3 ст. 30 44-ФЗ — у 223-ФЗ/коммерческих закупок такой льготы
+//         нет) → итоги → документы.
+//  223-ФЗ / коммерческая: ключевые факты → график дат (для не-44 закупок
+//         даты подачи/рассмотрения/итогов важнее самого объекта закупки,
+//         так в исходном промте) → заказчик/место поставки → лоты →
+//         обеспечение (если есть) → описание → требования → итоги →
+//         документы. Блока "Преимущества" нет вообще.
+//
+// Чего здесь сознательно НЕТ (из полей промта): "Контакты: ФИО", отдельные
+// "Место/дата рассмотрения заявок", "протоколы/журнал событий",
+// "warnings[]" по битым суммам/датам. В нашей базе таких полей нет — EIS-
+// коннектор парсит только то, что реально приходит в XML извещения
+// (app/connectors/eis.py: ИНН/КПП/наименование/адрес организации, даты
+// подачи и самой процедуры, но не дату/место рассмотрения заявок отдельно,
+// не ФИО контактного лица, не протоколы комиссии построчно). Промт
+// описывает отдельный пайплайн разбора PDF-извещений через ИИ — это не
+// то же самое, что уже работающий EIS-коннектор, и было бы отдельной,
+// гораздо более крупной задачей; показывать здесь выдуманные значения
+// значило бы нарушить главный принцип проекта "никаких фейков".
+
+// Иконка перед заголовком блока — чисто для читаемости/навигации по длинной
+// карточке (тот же стиль, что эмодзи-иконки в сайдбаре), значения не несёт.
+const SECTION_ICONS = {
+  "Заказчик": "🏢",
+  "Контакты": "☎️",
+  "Лоты / позиции": "📦",
+  "Полный график дат": "🗓️",
+  "Описание закупки": "📝",
+  "Требования к участникам": "✅",
+  "Преимущества и льготы": "🎖️",
+  "Итоги определения поставщика": "🏆",
+  "Протокол": "📋",
+  "Документы": "📎",
+  "Метки": "🏷️",
+};
+
+function SectionTitle({ children }) {
+  // children иногда приходит не одной строкой, а массивом JSX-узлов (когда в
+  // заголовке есть счётчик вида "Лоты / позиции ({count})") — склеиваем в
+  // текст перед поиском иконки по началу строки.
+  const text = Array.isArray(children) ? children.join("") : String(children);
+  const icon = Object.entries(SECTION_ICONS).find(([key]) => text.startsWith(key))?.[1];
+  return (
+    <div className="detail-section__title">
+      {icon && <span className="detail-section__icon">{icon}</span>}
+      {children}
+    </div>
+  );
+}
+
+function Row({ label, value }) {
+  if (value === null || value === undefined || value === "") return null;
+  return (
+    <div className="detail-row">
+      <span className="detail-row__label">{label}</span>
+      <span className="detail-row__value">{value}</span>
+    </div>
+  );
+}
+
+// Честный рендер даты процедуры/итогов (правки пользователя, п.6): раньше
+// backend дорисовывал фиктивные 00:00, когда реальный источник (ЕИС) давал
+// только дату, без времени — и фронтенд показывал это выдуманное время как
+// настоящее. Теперь backend честно отдаёт hasTime (procedure_date_has_time/
+// results_date_has_time, см. app/models/tender.py) — когда оно false, время
+// НЕ показываем вообще, а вместо него — пояснение, что в извещении его нет.
+function formatProcedureDateTime(value, hasTime) {
+  if (!value) return "—";
+  if (hasTime) return formatDateTime(value);
+  return (
+    <>
+      {formatDate(value)}
+      <span className="detail-key-fact__sub">Время согласно извещению</span>
+    </>
+  );
+}
+
+export default function TenderDetailPanel({
+  tenderId,
+  savedTender,
+  enabledQuickStatuses,
+  statusColors,
+  onQuickStatusChange,
+  onLabelsChange,
+  onRemove,
+}) {
+  const [tender, setTender] = useState(null);
+  const [documents, setDocuments] = useState([]);
+  const [protocols, setProtocols] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [statusBusy, setStatusBusy] = useState(false);
+
+  useEffect(() => {
+    if (!tenderId) {
+      setTender(null);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    Promise.all([
+      api.getTender(tenderId),
+      api.listTenderDocuments(tenderId).catch(() => []),
+      api.listTenderProtocols(tenderId).catch(() => []),
+    ])
+      .then(([t, docs, protocolRows]) => {
+        if (cancelled) return;
+        setTender(t);
+        setDocuments(docs);
+        setProtocols(protocolRows);
+      })
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 401) return;
+        if (!cancelled) setError("Не удалось загрузить карточку закупки");
+      })
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [tenderId]);
+
+  const toggleFavorite = async () => {
+    if (!tender) return;
+    const next = !tender.is_favorite;
+    setTender({ ...tender, is_favorite: next });
+    try {
+      await api.updateTender(tender.id, { is_favorite: next });
+    } catch {
+      setTender({ ...tender, is_favorite: !next });
+    }
+  };
+
+  // Текущий статус тендера: статус его записи на рабочей доске, если уже
+  // добавлен, иначе "" — пункт "не на доске" в выпадающем списке.
+  const currentStatus = savedTender?.status || "";
+
+  // Набор статусов в выпадающем списке настраивается в "Настройках"
+  // (enabledQuickStatuses), но текущий статус показываем всегда, даже если
+  // его потом выключили в настройках — иначе состояние тендера станет не
+  // видно и не выставляемо обратно через этот список.
+  const statusOptions = Array.from(new Set([...(enabledQuickStatuses || []), ...(currentStatus ? [currentStatus] : [])]));
+
+  const handleStatusChange = async (e) => {
+    const value = e.target.value;
+    setStatusBusy(true);
+    try {
+      if (value === "") {
+        if (savedTender) await onRemove(savedTender.id);
+      } else {
+        await onQuickStatusChange(tender.id, value);
+      }
+    } finally {
+      setStatusBusy(false);
+    }
+  };
+
+  if (!tenderId) {
+    return (
+      <div className="workspace-detail workspace-detail--empty">
+        <div className="empty-state">Выберите закупку в списке слева, чтобы увидеть карточку.</div>
+      </div>
+    );
+  }
+
+  if (loading || !tender) {
+    return <div className="workspace-detail">{error ? <div className="page__hint">{error}</div> : <div className="empty-state">Загрузка…</div>}</div>;
+  }
+
+  // Берём из уже существующего, надёжного поля источника — не гадаем по
+  // числу цифр в номере извещения.
+  const isFz44 = tender.law === "44-ФЗ";
+
+  return (
+    <div className="workspace-detail">
+      <div className="detail-layout">
+        <div className="detail-main">
+          <div className="detail-header">
+            {/* Правки пользователя, п.4.1: убрали текстовый бейдж статуса
+               ("published" — техническое значение enum, ничего не говорящее
+               пользователю без перевода; реальный статус на доске уже виден
+               через селектор "Статус на доске" в рельсе справа). Порядок:
+               закон → номер извещения → способ определения поставщика —
+               способ переехал сюда из блока НМЦК (см. ниже). */}
+            <div className="detail-header__badges">
+              <span className="badge badge--blue">{tender.law}</span>
+              <span className="detail-header__registry">№ {tender.registry_number}</span>
+              {tender.procedure_type && <span className="detail-header__procedure-type">{tender.procedure_type}</span>}
+            </div>
+            <button type="button" className="detail-registry__fav" onClick={toggleFavorite} title="Избранное">
+              {tender.is_favorite ? "⭐" : "☆"}
+            </button>
+          </div>
+
+          <h2 className="detail-title">{tender.title || tender.subject}</h2>
+
+          <div className="detail-key-facts">
+            <div className="detail-key-fact detail-key-fact--deadline">
+              <div className="detail-key-fact__label">Срок подачи заявок</div>
+              <div className="detail-key-fact__value">
+                {tender.submission_end_date ? (
+                  <>
+                    {formatDateTime(tender.submission_end_date)}
+                    <span className="detail-key-fact__sub">{daysLeftLabel(tender.submission_end_date)}</span>
+                  </>
+                ) : (
+                  "—"
+                )}
+              </div>
+            </div>
+            <div className="detail-key-fact">
+              <div className="detail-key-fact__label">НМЦК</div>
+              <div className="detail-key-fact__value">{formatMoney(tender.nmck, tender.currency)}</div>
+            </div>
+
+            {/* Правки пользователя, п.4.2: вместо способа/региона — реальное
+               обеспечение. "Указано в документации" — честный заполнитель
+               ТОЛЬКО для 223-ФЗ/коммерческих закупок (там обеспечение почти
+               всегда есть, но не разбирается структурно); для 44-ФЗ, когда
+               тег в источнике реально отсутствует (как в примере пользователя
+               — "обеспечение заявки" не нашлось вовсе), честно показываем
+               прочерк, а не выдумываем значение. */}
+            <div className="detail-key-fact">
+              <div className="detail-key-fact__label">Обеспечение заявки</div>
+              <div className="detail-key-fact__value">
+                {tender.bid_security_amount
+                  ? formatMoney(tender.bid_security_amount, tender.currency)
+                  : !isFz44
+                  ? "Указано в документации"
+                  : "—"}
+              </div>
+            </div>
+            <div className="detail-key-fact">
+              <div className="detail-key-fact__label">Обеспечение исполнения контракта</div>
+              <div className="detail-key-fact__value">
+                {tender.contract_security_amount
+                  ? formatMoney(tender.contract_security_amount, tender.currency)
+                  : !isFz44
+                  ? "Указано в документации"
+                  : "—"}
+              </div>
+            </div>
+
+            {/* Правки пользователя, п.5: "Площадка" — кликабельная ссылка на
+               страницу ИМЕННО этой закупки (tender.source_url — commonInfo/
+               href источника), а не на домашнюю страницу площадки
+               (platform.url, см. ElectronicPlatformOut) — текст ссылки при
+               этом остаётся названием площадки, а не её хоумпейджем. */}
+            <div className="detail-key-fact">
+              <div className="detail-key-fact__label">Площадка</div>
+              <div className="detail-key-fact__value">
+                {tender.platform?.name ? (
+                  tender.source_url ? (
+                    <a href={tender.source_url} target="_blank" rel="noreferrer">
+                      {tender.platform.name}
+                    </a>
+                  ) : (
+                    tender.platform.name
+                  )
+                ) : (
+                  "—"
+                )}
+              </div>
+            </div>
+          </div>
+
+          {renderOrderedBlocks(tender, documents, protocols, isFz44)}
+        </div>
+
+        <aside className="detail-rail">
+          <div className="detail-rail__card">
+            <div className="detail-rail__title">Быстрые действия</div>
+
+            <label className="detail-rail__field">
+              <span>Статус на доске</span>
+              <select
+                className="detail-header__status-select"
+                value={currentStatus}
+                onChange={handleStatusChange}
+                disabled={statusBusy}
+                style={currentStatus && statusColors?.[currentStatus] ? { borderColor: statusColors[currentStatus] } : undefined}
+              >
+                <option value="">Не на доске</option>
+                {statusOptions.map((s) => (
+                  <option key={s} value={s}>
+                    {STATUS_LABELS[s]}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <button type="button" className="detail-rail__action" onClick={toggleFavorite}>
+              {tender.is_favorite ? "★ В избранном" : "☆ В избранное"}
+            </button>
+
+            {savedTender && (
+              <div className="detail-rail__labels">
+                <span className="detail-rail__labels-title">Метки</span>
+                <LabelChips labels={savedTender.labels} onChange={(labels) => onLabelsChange(savedTender.id, labels)} />
+              </div>
+            )}
+
+            {/* Пока не реализовано — честно показываем кнопками, но неактивными
+               (по просьбе пользователя: "показать все, но неактивные"), чтобы
+               было видно, что появится в продукте, без обмана про готовность. */}
+            {["Назначить ответственного", "Добавить комментарий", "Создать задачу", "Поделиться"].map((label) => (
+              <button key={label} type="button" className="detail-rail__action detail-rail__action--disabled" disabled title="Скоро">
+                {label}
+                <span className="detail-rail__soon">скоро</span>
+              </button>
+            ))}
+          </div>
+
+          {/* Заглушки: в макете ChatGPT были блоки с данными, которых у нас
+             реально нет (аналитика заказчика, тариф, похожие закупки) —
+             рисовать выдуманные цифры нечестно, поэтому оставляем честные
+             заглушки "скоро", без каких-либо чисел. */}
+          <div className="detail-rail__card detail-rail__card--stub">
+            <div className="detail-rail__title">Тариф</div>
+            <div className="detail-rail__stub-text">Скоро — информация о тарифе появится здесь</div>
+          </div>
+
+          <div className="detail-rail__card detail-rail__card--stub">
+            <div className="detail-rail__title">Аналитика заказчика</div>
+            <div className="detail-rail__stub-text">Скоро — статистика по закупкам этого заказчика</div>
+          </div>
+
+          <div className="detail-rail__card detail-rail__card--stub">
+            <div className="detail-rail__title">Похожие закупки</div>
+            <div className="detail-rail__stub-text">Скоро — подбор похожих закупок</div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+// Блоки собраны в словарь и расставляются по одному из двух порядков (см.
+// комментарий в начале файла) — так порядок виден одним взглядом в
+// _FZ44_ORDER/_OTHER_ORDER, а не угадывается по расположению JSX ниже.
+function renderOrderedBlocks(tender, documents, protocols, isFz44) {
+  const blocks = {
+    customer: (tender.customer || tender.delivery_address) && (
+      <div className="detail-section" key="customer">
+        <SectionTitle>Заказчик</SectionTitle>
+        {tender.customer && (
+          <>
+            <Row label="Наименование" value={tender.customer.full_name || tender.customer.name} />
+            <Row label="ИНН / КПП" value={[tender.customer.inn, tender.customer.kpp].filter(Boolean).join(" / ")} />
+            <Row label="ОГРН" value={tender.customer.ogrn} />
+            <Row label="Регион" value={tender.customer.region} />
+            <Row label="Юридический адрес" value={tender.customer.legal_address} />
+          </>
+        )}
+        <Row label="Место поставки" value={tender.delivery_address} />
+      </div>
+    ),
+
+    // Подтверждено реальной страницей извещения (секция "Контактная
+    // информация" / "Контактное лицо") — это поле самого извещения, а не
+    // что-то, что нужно доставать из прикреплённых файлов. Пока у
+    // большинства закупок будет пусто (коннектор ЕИС ещё не заполняет —
+    // см. комментарий у Tender.contact_person), блок появляется только
+    // когда хоть что-то реально есть.
+    contacts: (tender.contact_person || tender.contact_phone || tender.contact_email) && (
+      <div className="detail-section" key="contacts">
+        <SectionTitle>Контакты</SectionTitle>
+        <Row label="Контактное лицо" value={tender.contact_person} />
+        <Row label="Телефон" value={tender.contact_phone} />
+        <Row label="Email" value={tender.contact_email} />
+      </div>
+    ),
+
+    lots: tender.lots?.length > 0 && (
+      <div className="detail-section" key="lots">
+        <SectionTitle>Лоты / позиции ({tender.lots.length})</SectionTitle>
+        <table className="detail-lots">
+          <thead>
+            <tr>
+              <th>№</th>
+              <th>Предмет</th>
+              <th>ОКПД2</th>
+              <th>Кол-во</th>
+              <th>НМЦК</th>
+            </tr>
+          </thead>
+          <tbody>
+            {tender.lots.map((lot) => (
+              <tr key={lot.id}>
+                <td>{lot.lot_number}</td>
+                <td>{lot.subject}</td>
+                <td>{lot.okpd2 || "—"}</td>
+                <td>{lot.quantity ? `${lot.quantity} ${lot.unit || ""}` : "—"}</td>
+                <td>{formatMoney(lot.nmck, tender.currency)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    ),
+
+    // Блок "Обеспечение" убран как отдельная секция (правки пользователя,
+    // п.4.2) — обе суммы теперь в ключевых фактах вверху карточки, второй
+    // блок с теми же двумя строками был бы дублирующим механизмом показа
+    // одних и тех же данных.
+
+    schedule: (
+      <div className="detail-section" key="schedule">
+        <SectionTitle>Полный график дат</SectionTitle>
+        <Row label="Публикация" value={formatDate(tender.publish_date)} />
+        <Row label="Начало подачи заявок" value={formatDateTime(tender.submission_start_date)} />
+        <Row label="Окончание подачи заявок" value={formatDateTime(tender.submission_end_date)} />
+        {/* Правки пользователя, п.6: не дорисовываем 00:00, которого нет в
+           источнике — см. formatProcedureDateTime и *_has_time флаги. */}
+        <Row label="Дата проведения процедуры" value={formatProcedureDateTime(tender.procedure_date, tender.procedure_date_has_time)} />
+        <Row label="Дата подведения итогов" value={formatProcedureDateTime(tender.results_date, tender.results_date_has_time)} />
+      </div>
+    ),
+
+    description: tender.description && (
+      <div className="detail-section" key="description">
+        <SectionTitle>Описание закупки</SectionTitle>
+        <p className="detail-text">{tender.description}</p>
+      </div>
+    ),
+
+    requirements: tender.participant_requirements && (
+      <div className="detail-section" key="requirements">
+        <SectionTitle>Требования к участникам</SectionTitle>
+        <p className="detail-text">{tender.participant_requirements}</p>
+      </div>
+    ),
+
+    // Только 44-ФЗ: льгота по ч. 3 ст. 30 44-ФЗ (СМП/СОНО и т.п.) — у
+    // 223-ФЗ/коммерческих закупок этого института нет, поэтому блок для
+    // них не показывается вовсе, даже если в данных случайно есть текст.
+    advantages: isFz44 && tender.advantages && (
+      <div className="detail-section" key="advantages">
+        <SectionTitle>Преимущества и льготы</SectionTitle>
+        <p className="detail-text">{tender.advantages}</p>
+      </div>
+    ),
+
+    results: (tender.winner_organization || tender.final_price || tender.participants_count) && (
+      <div className="detail-section" key="results">
+        <SectionTitle>Итоги определения поставщика</SectionTitle>
+        <Row label="Победитель" value={tender.winner_organization?.name} />
+        <Row label="Итоговая цена" value={tender.final_price ? formatMoney(tender.final_price, tender.currency) : null} />
+        <Row label="Количество участников" value={tender.participants_count} />
+      </div>
+    ),
+
+    // Протокол подведения итогов (построчно: комиссия + заявки) — честно
+    // обезличенный документ ЕИС (epProtocolEF2020Final): нет названия/ИНН
+    // участника, только номер заявки, цена и место. Заполняется отдельным
+    // проходом синхронизации (python -m app.sync eis --protocols), поэтому
+    // блок просто не показывается, пока протокол не подтянут.
+    protocol: protocols.length > 0 && (
+      <div className="detail-section" key="protocol">
+        <SectionTitle>Протокол подведения итогов</SectionTitle>
+        {protocols.map((p) => (
+          <div key={p.id} className="detail-protocol">
+            <Row label="Номер протокола" value={p.protocol_number} />
+            <Row label="Дата" value={formatDateTime(p.published_at)} />
+
+            {p.commission_members?.length > 0 && (
+              <>
+                <div className="detail-protocol__subtitle">Состав комиссии</div>
+                <ul className="detail-protocol__commission">
+                  {p.commission_members.map((m, i) => (
+                    <li key={i}>
+                      {[m.last_name, m.first_name, m.middle_name].filter(Boolean).join(" ")}
+                      {m.role_name ? ` — ${m.role_name}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+
+            {p.applications?.length > 0 && (
+              <>
+                <div className="detail-protocol__subtitle">
+                  Заявки ({p.applications.length}) — участники обезличены самим документом ЕИС
+                </div>
+                <table className="detail-protocol__applications">
+                  <thead>
+                    <tr>
+                      <th>Место</th>
+                      <th>№ заявки</th>
+                      <th>Подана</th>
+                      <th>Цена</th>
+                      <th>Допуск</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...p.applications]
+                      .sort((a, b) => (a.rating ?? 999) - (b.rating ?? 999))
+                      .map((a) => (
+                        <tr key={a.app_number} className={a.rating === 1 ? "detail-protocol__winner-row" : ""}>
+                          <td>{a.rating ?? "—"}</td>
+                          <td>{a.app_number}</td>
+                          <td>{formatDateTime(a.app_date)}</td>
+                          <td>{a.final_price ? formatMoney(a.final_price, tender.currency) : "—"}</td>
+                          <td>{a.admitted ? "Допущена" : "Отклонена"}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </>
+            )}
+          </div>
+        ))}
+      </div>
+    ),
+
+    documents: documents.length > 0 && (
+      <div className="detail-section" key="documents">
+        <SectionTitle>Документы ({documents.length})</SectionTitle>
+        <ul className="detail-documents">
+          {documents.map((doc) => (
+            <li key={doc.id}>
+              <a href={doc.file_url} target="_blank" rel="noreferrer">
+                {doc.file_name}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ),
+  };
+
+  const order = isFz44
+    ? ["customer", "contacts", "lots", "schedule", "description", "requirements", "advantages", "results", "protocol", "documents"]
+    : ["schedule", "customer", "contacts", "lots", "description", "requirements", "results", "protocol", "documents"];
+
+  return order.map((key) => blocks[key]).filter(Boolean);
+}

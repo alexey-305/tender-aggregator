@@ -1,0 +1,384 @@
+"""
+Дедупликация закупок из разных источников (п.5 ТЗ).
+
+Правило сопоставления (по приоритету):
+1. Уже есть TenderOrigin с тем же (source_id, external_id) — это повторный
+   забор той же самой записи того же источника, просто обновляем снэпшот.
+2. Есть Tender с тем же registry_number (номер извещения — одна и та же
+   закупка, полученная из другого источника) — присоединяем как ещё один
+   TenderOrigin к существующей закупке.
+3. Иначе — новая закупка: создаём Tender и первый TenderOrigin (is_primary=True).
+
+При каждом изменении значимых полей:
+- пишем снэпшот всего состояния в TenderVersion (история не перезаписывается, п.4);
+- пишем точечные записи в TenderChange по каждому изменившемуся полю,
+  с привязкой к source_id, из которого пришло новое значение.
+
+Это не финальная версия "win rules" (п.5 "правила выбора основного значения
+при конфликте") — сейчас новое значение от ЛЮБОГО источника просто
+перезаписывает поле Tender с фиксацией в TenderChange. Когда источников
+станет больше одного одновременно активного, нужно явно решить, какой
+источник приоритетнее по каждому полю (например, ЕИС приоритетнее площадки
+для НМЦК) — это отдельная, сознательно отложенная задача.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.connectors.base import RawTenderCard
+from app.models import (
+    ChangeKind,
+    ElectronicPlatform,
+    Organization,
+    OrganizationRole,
+    Tender,
+    TenderChange,
+    TenderDocument,
+    TenderLot,
+    TenderOrigin,
+    TenderProtocol,
+    TenderSource,
+    TenderVersion,
+)
+
+TRACKED_FIELDS = ("title", "subject", "nmck", "region", "submission_end_date", "status")
+
+
+@dataclass
+class UpsertResult:
+    tender: Tender
+    created: bool
+    changed_fields: list[str]
+
+
+async def _get_source(session: AsyncSession, source_code: str) -> TenderSource:
+    result = await session.execute(select(TenderSource).where(TenderSource.code == source_code))
+    source = result.scalar_one_or_none()
+    if source is None:
+        raise ValueError(f"Источник '{source_code}' отсутствует в реестре TenderSource")
+    return source
+
+
+async def get_or_create_organization(
+    session: AsyncSession, *, inn: str, name: str, role: OrganizationRole = OrganizationRole.CUSTOMER
+) -> Organization:
+    result = await session.execute(select(Organization).where(Organization.inn == inn))
+    org = result.scalar_one_or_none()
+    if org is not None:
+        if org.role != role and org.role != OrganizationRole.BOTH:
+            org.role = OrganizationRole.BOTH
+        return org
+
+    org = Organization(inn=inn, name=name, role=role)
+    session.add(org)
+    await session.flush()
+    return org
+
+
+async def get_or_create_platform(
+    session: AsyncSession, *, name: str, url: str | None = None
+) -> ElectronicPlatform:
+    """
+    Электронная площадка — commonInfo/ETP (имя/код/домашняя страница),
+    подтверждено реальным извещением, 2026-11-27. Ключ сопоставления — имя
+    площадки (ElectronicPlatform.name уникально): так же, как и Organization,
+    модель уже существовала (видимо, задумывалась заранее), но ничего в неё
+    никогда не писалось — connector.extract_tender_defaults() не имеет
+    доступа к сессии БД, поэтому ресолвинг по имени делается здесь, так же,
+    как get_or_create_organization().
+    """
+    result = await session.execute(select(ElectronicPlatform).where(ElectronicPlatform.name == name))
+    platform = result.scalar_one_or_none()
+    if platform is not None:
+        if url and not platform.url:
+            platform.url = url
+        return platform
+
+    platform = ElectronicPlatform(name=name, url=url)
+    session.add(platform)
+    await session.flush()
+    return platform
+
+
+def _snapshot(tender: Tender) -> dict:
+    return {
+        field: (str(getattr(tender, field)) if getattr(tender, field) is not None else None)
+        for field in TRACKED_FIELDS
+    }
+
+
+async def upsert_tender_from_card(
+    session: AsyncSession, *, source_code: str, card: RawTenderCard, defaults: dict
+) -> UpsertResult:
+    """
+    defaults — обязательные поля Tender (title, subject, law), которые
+    коннектор должен извлечь из card.data перед вызовом; сервис
+    дедупликации не знает формата конкретного источника.
+
+    Если карточка несёт card.customer (ИНН заказчика — впервые реально
+    появилось у коннектора ЕИС), организация находится/создаётся здесь
+    (get_or_create_organization), а её id подмешивается в defaults как
+    customer_id — connector.extract_tender_defaults() не имеет доступа
+    к сессии БД и сам этого сделать не может.
+    """
+    source = await _get_source(session, source_code)
+
+    # platform_code/platform_name/platform_url — технические ключи,
+    # добавленные connector.extract_tender_defaults() (сейчас только
+    # EisConnector, см. app/connectors/eis.py), НЕ являются полями модели
+    # Tender напрямую — это сырые данные для ресолвинга ElectronicPlatform
+    # (см. get_or_create_platform выше), поэтому убираем их из defaults ДО
+    # setattr-цикла и подмешиваем взамен уже разрешённый platform_id — точно
+    # так же, как уже делалось для customer_id/Organization ниже.
+    defaults = dict(defaults)
+    platform_name = defaults.pop("platform_name", None)
+    platform_url = defaults.pop("platform_url", None)
+    defaults.pop("platform_code", None)
+    if platform_name:
+        platform = await get_or_create_platform(session, name=platform_name, url=platform_url)
+        defaults["platform_id"] = platform.id
+
+    if card.customer and card.customer.get("inn"):
+        organization = await get_or_create_organization(
+            session,
+            inn=card.customer["inn"],
+            name=card.customer.get("name") or card.customer.get("full_name") or card.customer["inn"],
+        )
+        if card.customer.get("full_name") and not organization.full_name:
+            organization.full_name = card.customer["full_name"]
+        if card.customer.get("region") and not organization.region:
+            organization.region = card.customer["region"]
+        defaults = {**defaults, "customer_id": organization.id}
+
+    origin_result = await session.execute(
+        select(TenderOrigin).where(
+            TenderOrigin.source_id == source.id, TenderOrigin.external_id == card.external_id
+        )
+    )
+    origin = origin_result.scalar_one_or_none()
+
+    tender: Tender | None = None
+    created = False
+
+    if origin is not None:
+        tender = await session.get(Tender, origin.tender_id)
+    elif card.registry_number:
+        result = await session.execute(select(Tender).where(Tender.registry_number == card.registry_number))
+        tender = result.scalar_one_or_none()
+
+    if tender is None:
+        tender = Tender(registry_number=card.registry_number or f"{source_code}:{card.external_id}", **defaults)
+        session.add(tender)
+        await session.flush()
+        created = True
+        changed_fields = list(defaults.keys())
+    else:
+        before = _snapshot(tender)
+        for field, value in defaults.items():
+            setattr(tender, field, value)
+        after = _snapshot(tender)
+        changed_fields = [f for f in TRACKED_FIELDS if before.get(f) != after.get(f)]
+
+    if origin is None:
+        is_first_origin = (
+            await session.execute(select(TenderOrigin).where(TenderOrigin.tender_id == tender.id))
+        ).first() is None
+        origin = TenderOrigin(
+            tender_id=tender.id,
+            source_id=source.id,
+            external_id=card.external_id,
+            is_primary=is_first_origin,
+            raw_payload=card.data,
+        )
+        session.add(origin)
+    else:
+        origin.fetched_at = datetime.now(timezone.utc)
+        origin.raw_payload = card.data
+
+    if created or changed_fields:
+        version_count = (
+            await session.execute(select(TenderVersion).where(TenderVersion.tender_id == tender.id))
+        ).scalars().all()
+        session.add(
+            TenderVersion(
+                tender_id=tender.id,
+                version_number=len(version_count) + 1,
+                snapshot=_snapshot(tender),
+            )
+        )
+        for field in changed_fields:
+            session.add(
+                TenderChange(
+                    tender_id=tender.id,
+                    kind=ChangeKind.CREATED if created else ChangeKind.FIELD_UPDATED,
+                    field_name=field,
+                    new_value=str(getattr(tender, field)),
+                    source_id=source.id,
+                )
+            )
+
+    if card.documents:
+        await _sync_documents(session, tender_id=tender.id, documents=card.documents)
+
+    if card.lots:
+        await _sync_lots(session, tender_id=tender.id, lots=card.lots)
+
+    await session.flush()
+    return UpsertResult(tender=tender, created=created, changed_fields=changed_fields)
+
+
+async def _sync_documents(session: AsyncSession, *, tender_id: uuid.UUID, documents: list[dict]) -> None:
+    """
+    Создаёт TenderDocument по каждому вложению из card.documents (сейчас
+    реально заполняет только коннектор ЕИС — attachmentsInfo из извещения,
+    см. app/connectors/eis.py:_parse_attachments). Идемпотентно по
+    (tender_id, file_url): при повторном заборе того же извещения (новая
+    версия в ЕИС) не плодит дубликаты документов с тем же URL.
+
+    extracted_text/is_indexed намеренно не заполняются здесь — это задача
+    OCR-пайплайна (app/services/document_text.py + Celery-задача
+    process_document_task), которому для реальной работы нужно скачать файл
+    по url; сам факт существования документа и его метаданные (имя, тип,
+    размер) полезны уже сейчас, до скачивания.
+    """
+    existing_urls = {
+        row[0]
+        for row in (
+            await session.execute(
+                select(TenderDocument.file_url).where(TenderDocument.tender_id == tender_id)
+            )
+        ).all()
+    }
+    for doc in documents:
+        if doc["url"] in existing_urls:
+            continue
+        session.add(
+            TenderDocument(
+                tender_id=tender_id,
+                file_name=doc["file_name"],
+                file_url=doc["url"],
+                document_type=doc.get("doc_kind_name"),
+            )
+        )
+
+
+async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[dict]) -> None:
+    """
+    Создаёт TenderLot по каждой позиции закупки из card.lots (сейчас реально
+    заполняет только коннектор ЕИС — purchaseObjectsInfo/
+    notDrugPurchaseObjectsInfo из извещения, см.
+    app/connectors/eis.py:_parse_purchase_objects). Это не "лоты" в смысле
+    223-ФЗ, а построчные позиции одной закупки 44-ФЗ — модель TenderLot уже
+    существовала и подошла без изменений схемы.
+
+    Идемпотентно по (tender_id, lot_number): при повторном заборе того же
+    извещения не плодит дубликаты позиций. Если ЕИС в новой версии извещения
+    изменит сами позиции (не только количество записей) — это уже реальное
+    расхождение, которое честнее показать как отдельную задачу на будущее
+    (обновление state существующих строк), а не молча перезаписывать то, что
+    могло быть вручную помечено пользователем.
+    """
+    existing_numbers = {
+        row[0]
+        for row in (
+            await session.execute(select(TenderLot.lot_number).where(TenderLot.tender_id == tender_id))
+        ).all()
+    }
+    for lot in lots:
+        if lot["lot_number"] in existing_numbers:
+            continue
+        session.add(
+            TenderLot(
+                tender_id=tender_id,
+                lot_number=lot["lot_number"],
+                subject=lot["subject"],
+                nmck=lot.get("nmck"),
+                okpd2=lot.get("okpd2"),
+                ktru=lot.get("ktru"),
+                quantity=lot.get("quantity"),
+                unit=lot.get("unit"),
+            )
+        )
+
+
+async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None:
+    """
+    Применяет разобранный протокол подведения итогов (app.connectors.eis.
+    _parse_protocol_xml) к уже существующей закупке — находит Tender по
+    registry_number == protocol["purchase_number"] и honестно обновляет
+    только final_price/participants_count (это всё, что реально есть в
+    публичной версии протокола — без имён/ИНН победителя, см. комментарий
+    в _parse_protocol_xml). Протокол НЕ создаёт новую закупку — если
+    извещение ещё не синхронизировано, запись просто пропускается (и
+    сможет обновиться при следующем прогоне протоколов, раз сопоставление
+    идёт по purchase_number, а не по факту "создан ли уже Tender сейчас").
+    """
+    purchase_number = protocol.get("purchase_number")
+    if not purchase_number:
+        return None
+
+    result = await session.execute(select(Tender).where(Tender.registry_number == purchase_number))
+    tender = result.scalar_one_or_none()
+    if tender is None:
+        return None
+
+    changed = False
+    if protocol.get("final_price") is not None and tender.final_price != protocol["final_price"]:
+        tender.final_price = protocol["final_price"]
+        changed = True
+    if (
+        protocol.get("participants_count") is not None
+        and tender.participants_count != protocol["participants_count"]
+    ):
+        tender.participants_count = protocol["participants_count"]
+        changed = True
+
+    if changed:
+        await session.flush()
+
+    # Построчный протокол (состав комиссии + все заявки с местами/ценами) —
+    # отдельная строка TenderProtocol, по одной на (tender_id, protocol_type).
+    # Апсерт по этому ключу, чтобы повторный прогон --protocols не плодил
+    # дубликаты, а обновлял тот же протокол (например, если вышла новая
+    # версия документа).
+    protocol_type = "final"
+    existing = await session.execute(
+        select(TenderProtocol).where(
+            TenderProtocol.tender_id == tender.id, TenderProtocol.protocol_type == protocol_type
+        )
+    )
+    protocol_row = existing.scalar_one_or_none()
+    protocol_date = _parse_protocol_dt(protocol.get("protocol_date"))
+    if protocol_row is None:
+        protocol_row = TenderProtocol(
+            tender_id=tender.id,
+            protocol_type=protocol_type,
+            protocol_number=protocol.get("protocol_number"),
+            published_at=protocol_date,
+            commission_members=protocol.get("commission_members") or [],
+            applications=protocol.get("applications") or [],
+        )
+        session.add(protocol_row)
+    else:
+        protocol_row.protocol_number = protocol.get("protocol_number")
+        protocol_row.published_at = protocol_date
+        protocol_row.commission_members = protocol.get("commission_members") or []
+        protocol_row.applications = protocol.get("applications") or []
+
+    await session.flush()
+    return tender
+
+
+def _parse_protocol_dt(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None

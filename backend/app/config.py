@@ -1,0 +1,78 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    database_url: str = "postgresql+asyncpg://tender_app:tender_app_dev@localhost:5432/tender_aggregator"
+    opensearch_url: str = "http://localhost:9200"
+    redis_url: str = "redis://localhost:6379/0"
+
+    eis_base_url: str = "https://int.zakupki.gov.ru/eis-integration/services"
+    eis_token: str = ""
+    eis_curl_binary: str = ""
+    # Доп. флаги для curl (через пробел), например "-k" — пропуск проверки
+    # TLS-сертификата. Нужно для локального порта stunnel-msspi на Windows:
+    # сертификат там самоподписанный/локальный, обычный curl его не примет.
+    # Для прямого GOST-curl (КриптоПро) к int.zakupki.gov.ru обычно не нужно.
+    eis_curl_extra_args: str = ""
+    # Регион по КЛАДР (2 символа) для getDocsByOrgRegionRequest — подтверждено
+    # на реальном сервере 2026-11-18, см. app/connectors/eis.py.
+    eis_org_region: str = ""
+    eis_subsystem_type: str = "PRIZ"  # подсистема размещения извещений (сами тендеры)
+    eis_document_type44: str = "epNotificationEF2020"  # тип документа 44-ФЗ: извещение об эл. аукционе
+
+    # 223-ФЗ — тот же сервис getDocsIP/getDocsByOrgRegion, тот же токен/регион,
+    # что и выше, но subsystemType=RI223 (реестр извещений 223-ФЗ) и выбор
+    # documentType223 из choice. Подтверждено вживую 2026-12-01 реальным
+    # запросом (см. app/connectors/eis223.py) — справочник nsiDocumentTypes223
+    # даёт несколько актуальных кодов извещений (один общий "иной способ" +
+    # 4 кода, ограниченных закупками у СМП); единого кода для "любой способ,
+    # не только СМП" в справочнике не оказалось — честно перебираем все
+    # найденные актуальные коды, а не один, чтобы не терять закупки.
+    eis_subsystem_type_223: str = "RI223"
+    eis_document_types_223: list[str] = [
+        "purchaseNotice",
+        "purchaseNoticeAESMBO",
+        "purchaseNoticeKESMBO",
+        "purchaseNoticeZKESMBO",
+        "purchaseNoticeZPESMBO",
+    ]
+
+    # JWT. jwt_secret ОБЯЗАТЕЛЬНО переопределяется своим значением в .env для
+    # любого окружения, кроме локальной разработки на одной машине —
+    # дефолт ниже не секрет, он намеренно явно отличим от настоящего ключа.
+    jwt_secret: str = "insecure-dev-secret-change-me"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 60 * 24  # 24 часа
+
+    # ИИ-анализ документации (раздел 14 ТЗ, Этап 12). Без ключа сервис честно
+    # недоступен (AIServiceUnavailableError), а не отдаёт заглушку/фейковый отчёт.
+    ai_api_key: str = ""
+    # Модели выходят регулярно — при необходимости переопределить в .env.
+    ai_model: str = "claude-sonnet-5"
+    # Общий лимит символов извлечённого текста документов, который уходит в
+    # промпт за один отчёт — защита от упора в контекстное окно модели на
+    # закупках с большим числом объёмных вложений.
+    ai_max_context_chars: int = 60_000
+
+    # Email-уведомления (правки пользователя, раздел 3). Без smtp_host сервис
+    # честно недоступен (EmailServiceUnavailableError, см.
+    # app/services/email.py) — как и ai_api_key выше, не подменяется заглушкой.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+    smtp_use_tls: bool = True
+
+    # Базовый адрес фронтенда — для прямой ссылки на закупку в письме-дайджесте
+    # ("ссылка для перехода непосредственно к соответствующей закупке").
+    frontend_base_url: str = "http://localhost:5173"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
