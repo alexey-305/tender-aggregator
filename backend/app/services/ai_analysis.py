@@ -59,7 +59,7 @@ REPORT_SYSTEM_PROMPT = """\
   ],
   "key_dates": [
     {"text": "что за дата/срок", "value": "дата или срок как написано в \
-документе", "source_document_id": "<uuid документа>", "quote": "цитата"}
+документе", "source_document_id": "<uuid документа>", "page_number": 2, "quote": "цитата"}
   ],
   "security": [
     {"text": "требование по обеспечению заявки/контракта (сумма, форма)",

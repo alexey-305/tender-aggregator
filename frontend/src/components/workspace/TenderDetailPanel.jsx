@@ -711,6 +711,7 @@ function TenderAIAnalysis({ tenderId, documents }) {
                       <div>{item.text}{item.value ? `: ${item.value}` : ""}</div>
                       <div className="ai-analysis__citation">
                         {doc ? <a href={doc.file_url} target="_blank" rel="noreferrer">{doc.file_name}</a> : "Документ-источник"}
+                        {item.page_number ? <> · стр. {item.page_number}</> : null}
                         {item.quote ? <> — «{item.quote}»</> : null}
                       </div>
                     </article>

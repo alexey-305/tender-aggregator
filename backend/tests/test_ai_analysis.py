@@ -308,3 +308,29 @@ async def test_ai_report_rejects_quote_not_present_in_source_document(db_session
             account_id=account.id,
             client=StubAIClient(json.dumps(payload, ensure_ascii=False)),
         )
+
+
+@pytest.mark.asyncio
+async def test_ai_report_derives_and_validates_source_page_number(db_session):
+    tender, document, account = await _make_tender_with_document(
+        db_session,
+        text="[PAGE:1]\nВведение.\n[PAGE:2]\nСрок поставки — 30 дней с даты заключения контракта.",
+    )
+    payload = json.loads(_valid_report_json(document.id))
+    payload["key_dates"][0]["quote"] = "Срок поставки — 30 дней с даты заключения контракта."
+    report = await generate_ai_report(
+        db_session,
+        tender_id=tender.id,
+        account_id=account.id,
+        client=StubAIClient(json.dumps(payload, ensure_ascii=False)),
+    )
+    assert report.structured_result["key_dates"][0]["page_number"] == 2
+
+    payload["key_dates"][0]["page_number"] = 1
+    with pytest.raises(AIAnalysisError, match="не соответствует странице цитаты"):
+        await generate_ai_report(
+            db_session,
+            tender_id=tender.id,
+            account_id=account.id,
+            client=StubAIClient(json.dumps(payload, ensure_ascii=False)),
+        )

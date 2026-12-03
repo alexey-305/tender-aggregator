@@ -443,6 +443,7 @@ class AIReportStructuredResult(BaseModel):
     risks: list[AIReportCitationItem]
     key_dates: list[AIReportDateItem]
     security: list[AIReportCitationItem]
+    financial_conditions: list[AIReportCitationItem]
 
 
 class AIReportOut(BaseModel):
