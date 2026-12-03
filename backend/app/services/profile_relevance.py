@@ -124,19 +124,27 @@ def build_profile_relevance(tenders: Iterable, filters: dict, document_matches: 
 
         if filters.get("sme_only") is not None:
             confirm(tender.sme_only is bool(filters["sme_only"]), "Ограничение по СМП совпадает")
+        if filters.get("sme_participation_modes"):
+            modes = set(_as_list(filters["sme_participation_modes"]))
+            mode = getattr(tender, "sme_participation_mode", None)
+            confirm(mode in modes, f"Условия участия СМП: {mode}" if mode else "Условия участия СМП не определены")
+        if filters.get("procurement_directions"):
+            directions = set(_as_list(filters["procurement_directions"]))
+            direction = getattr(tender, "procurement_direction", None)
+            confirm(direction in directions, f"Направление закупки: {direction}" if direction else "Направление закупки не определено")
 
         if filters.get("national_regime"):
             required = set(str(value) for value in _as_list(filters["national_regime"]))
             actual = set(str(value) for value in _as_list(tender.national_regime))
-            confirm(tender.national_regime_known is True and bool(required & actual), "Национальный режим совпадает")
+            confirm(getattr(tender, "national_regime_known", None) is True and bool(required & actual), "Национальный режим совпадает")
         if filters.get("national_regime_none"):
             confirm(
-                tender.national_regime_known is True and not tender.national_regime,
-                "Национальные меры прямо не установлены" if tender.national_regime_known is True else "Наличие национальных мер не определено",
+                getattr(tender, "national_regime_known", None) is True and not tender.national_regime,
+                "Национальные меры прямо не установлены" if getattr(tender, "national_regime_known", None) is True else "Наличие национальных мер не определено",
             )
 
         if filters.get("payment_after_delivery_days_min") is not None or filters.get("payment_after_delivery_days_max") is not None:
-            days = tender.payment_after_delivery_days
+            days = getattr(tender, "payment_after_delivery_days", None)
             lower_ok = filters.get("payment_after_delivery_days_min") is None or (
                 days is not None and days >= int(filters["payment_after_delivery_days_min"])
             )
@@ -175,6 +183,8 @@ def build_profile_relevance(tenders: Iterable, filters: dict, document_matches: 
             ("participant_requirements", "Требования к участникам"),
             ("delivery_address", "Место поставки"),
             ("national_regime", "Национальный режим"),
+            ("sme_participation_mode", "Условия участия СМП"),
+            ("procurement_direction", "Направление закупки"),
         ):
             value = getattr(tender, field, None)
             if value is None or value == "" or value == []:

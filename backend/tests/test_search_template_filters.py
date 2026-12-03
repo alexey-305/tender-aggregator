@@ -532,3 +532,28 @@ async def test_national_regime_none_filter_requires_explicit_known_absence(db_se
     assert str(explicit_none.id) in ids
     assert str(unknown.id) not in ids
     assert str(prohibition.id) not in ids
+
+
+
+@pytest.mark.asyncio
+async def test_sme_participation_mode_filter(db_session):
+    exclusive = await _make_tender(db_session, registry_number="TEST-KEYS-SME-EXCLUSIVE", sme_participation_mode="exclusive")
+    involved = await _make_tender(db_session, registry_number="TEST-KEYS-SME-INVOLVED", sme_participation_mode="required_involvement")
+    unknown = await _make_tender(db_session, registry_number="TEST-KEYS-SME-UNKNOWN", sme_participation_mode=None)
+    await db_session.commit()
+    ids = await _run(db_session, {"sme_participation_modes": ["required_involvement"]})
+    assert str(involved.id) in ids
+    assert str(exclusive.id) not in ids
+    assert str(unknown.id) not in ids
+
+
+@pytest.mark.asyncio
+async def test_procurement_direction_filter(db_session):
+    equipment = await _make_tender(db_session, registry_number="TEST-KEYS-DIRECTION-EQUIPMENT", procurement_direction="equipment")
+    construction = await _make_tender(db_session, registry_number="TEST-KEYS-DIRECTION-CONSTRUCTION", procurement_direction="construction")
+    unknown = await _make_tender(db_session, registry_number="TEST-KEYS-DIRECTION-UNKNOWN", procurement_direction=None)
+    await db_session.commit()
+    ids = await _run(db_session, {"procurement_directions": ["equipment"]})
+    assert str(equipment.id) in ids
+    assert str(construction.id) not in ids
+    assert str(unknown.id) not in ids

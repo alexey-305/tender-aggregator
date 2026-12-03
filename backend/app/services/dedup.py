@@ -55,6 +55,11 @@ _WATCH_FIELD_LABELS = {
     "title": "название закупки",
     "subject": "предмет закупки",
     "procurement_category": "категория предмета закупки",
+    "procurement_direction": "направление закупки",
+    "sme_participation_mode": "условия участия субъектов МСП",
+    "national_regime": "национальный режим",
+    "national_regime_known": "определённость сведений о национальном режиме",
+    "national_regime_basis": "нормативное основание национального режима",
     "nmck": "НМЦК",
     "region": "регион заказчика",
     "delivery_region": "регион поставки",
@@ -68,9 +73,6 @@ _WATCH_FIELD_LABELS = {
     "participant_requirements": "требования к участникам",
     "advantages": "преимущества",
     "payment_terms": "условия оплаты",
-    "national_regime": "национальный режим",
-    "national_regime_known": "определённость сведений о национальном режиме",
-    "national_regime_basis": "нормативное основание национального режима",
     "payment_after_delivery_days": "срок оплаты после поставки",
     "advance_percent": "аванс",
     "bid_security_amount": "обеспечение заявки",
@@ -125,7 +127,8 @@ async def _notify_favorite_watchers(
 
 
 TRACKED_FIELDS = (
-    "title", "subject", "procurement_category", "nmck", "region", "submission_end_date", "status",
+    "title", "subject", "procurement_category", "procurement_direction",
+    "sme_participation_mode", "national_regime", "national_regime_known", "national_regime_basis", "nmck", "region", "submission_end_date", "status",
     "procedure_type", "procedure_date", "results_date", "okpd2",
     "delivery_address", "delivery_region", "participant_requirements", "advantages",
     "bid_security_amount", "contract_security_amount", "bid_security_required",

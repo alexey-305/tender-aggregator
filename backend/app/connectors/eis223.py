@@ -94,7 +94,7 @@ from app.connectors.base import (
     RawTenderCard,
     RawTenderRef,
 )
-from app.connectors.eis import _child, _local, _text, _parse_date_with_time_flag, _classify_procurement_category  # честно переиспользуем, не дублируем
+from app.connectors.eis import _child, _local, _text, _parse_date_with_time_flag, _classify_procurement_category, _classify_procurement_direction  # честно переиспользуем, не дублируем
 from app.models.enums import ProcedureType, TenderLaw, TenderStatus
 from app.services.eis_client import EisClient, EisClientError
 
@@ -363,6 +363,7 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
                 "lot_number": ordinal,
                 "subject": subject,
                 "procurement_category": _classify_procurement_category(subject),
+        "procurement_direction": _classify_procurement_direction(subject),
                 "nmck": initial_sum,
                 "okpd2": lot_okpd2,
                 "ktru": None,
@@ -389,6 +390,11 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
         "delivery_address": region_delivery,
         "delivery_region": delivery_region,
         "sme_only": (all(sme_flags) if sme_flags and len(set(sme_flags)) == 1 else None),
+        "sme_participation_mode": (
+            "exclusive" if sme_flags and len(set(sme_flags)) == 1 and all(sme_flags)
+            else "unrestricted" if sme_flags and len(set(sme_flags)) == 1
+            else None
+        ),
         "participant_requirements": "Только субъекты МСП" if sme_flags and all(sme_flags) else None,
         "national_regime": sorted(national_regime) if national_regime else None,
         "national_regime_known": True if national_regime else None,
@@ -567,6 +573,7 @@ class Eis223Connector(BaseConnector):
             "title": (data.get("subject") or "")[:1024] or card.external_id,
             "subject": data.get("subject") or "",
             "procurement_category": data.get("procurement_category"),
+            "procurement_direction": data.get("procurement_direction"),
             "law": TenderLaw.FZ_223,
             "procedure_type": procedure_type,
             "status": status,
@@ -584,6 +591,7 @@ class Eis223Connector(BaseConnector):
             "delivery_address": data.get("delivery_address"),
             "delivery_region": data.get("delivery_region"),
             "sme_only": data.get("sme_only"),
+            "sme_participation_mode": data.get("sme_participation_mode"),
             "participant_requirements": data.get("participant_requirements"),
             "national_regime": data.get("national_regime"),
             "national_regime_known": data.get("national_regime_known"),

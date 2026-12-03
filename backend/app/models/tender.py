@@ -31,6 +31,7 @@ class Tender(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     law: Mapped[TenderLaw] = mapped_column(pg_enum(TenderLaw, "tender_law"))
     procurement_category: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    procurement_direction: Mapped[str | None] = mapped_column(String(32), nullable=True)
     procedure_type: Mapped[ProcedureType] = mapped_column(
         pg_enum(ProcedureType, "procedure_type"), default=ProcedureType.OTHER
     )
@@ -120,7 +121,10 @@ class Tender(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     contract_security_form: Mapped[str | None] = mapped_column(Text, nullable=True)
     advance_percent: Mapped[float | None] = mapped_column(Numeric(7, 3), nullable=True)
     sme_only: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    sme_participation_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
     national_regime: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    national_regime_known: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    national_regime_basis: Mapped[str | None] = mapped_column(Text, nullable=True)
     national_regime_known: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     national_regime_basis: Mapped[str | None] = mapped_column(Text, nullable=True)
     delivery_region: Mapped[str | None] = mapped_column(String(255), nullable=True)

@@ -181,6 +181,7 @@ class TenderLotOut(BaseModel):
     lot_number: str
     subject: str
     procurement_category: str | None = None
+    procurement_direction: str | None = None
     nmck: float | None = None
     okpd2: str | None = None
     ktru: str | None = None
@@ -263,7 +264,10 @@ class TenderOut(TenderBase):
     contract_security_form: str | None = None
     advance_percent: float | None = None
     sme_only: bool | None = None
+    sme_participation_mode: str | None = None
     national_regime: list[str] | None = None
+    national_regime_known: bool | None = None
+    national_regime_basis: str | None = None
     national_regime_known: bool | None = None
     national_regime_basis: str | None = None
     payment_terms: str | None = None

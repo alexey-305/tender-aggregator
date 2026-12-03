@@ -588,6 +588,10 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
     advantages: isFz44 && tender.advantages && (
       <div className="detail-section" key="advantages">
         <SectionTitle>Преимущества и льготы</SectionTitle>
+        <Row label="Условия участия СМП" value={({ exclusive: "Только для СМП", required_involvement: "Требуется привлечение СМП", unrestricted: "Не ограничено участием только СМП" })[tender.sme_participation_mode] || "Не определено"} />
+        <Row label="Направление закупки" value={({ equipment: "Поставка оборудования", materials: "Поставка материалов", construction: "Строительно-монтажные работы", services: "Оказание услуг" })[tender.procurement_direction] || "Не определено"} />
+        <Row label="Национальный режим" value={tender.national_regime_known == null ? "Не определено" : (tender.national_regime || []).length ? tender.national_regime.join(", ") : "Не установлен"} />
+        <Row label="Основание" value={tender.national_regime_basis} />
         <Row label="Национальный режим" value={tender.national_regime_known == null ? "Не определено" : (tender.national_regime || []).length ? tender.national_regime.join(", ") : "Не установлен"} />
         <Row label="Основание" value={tender.national_regime_basis} />
         <p className="detail-text">{tender.advantages}</p>

@@ -89,6 +89,7 @@ def _valid_report_json(document_id: uuid.UUID) -> str:
             "security": [],
             "financial_conditions": [],
             "national_regime": [],
+            "participant_conditions": [],
         },
         ensure_ascii=False,
     )
@@ -291,6 +292,7 @@ async def test_ai_financial_conditions_update_only_source_verified_fields(db_ses
             },
         ],
         "national_regime": [],
+        "participant_conditions": [],
     }
     report = await generate_ai_report(
         db_session,
@@ -325,6 +327,7 @@ async def test_ai_report_rejects_quote_not_present_in_source_document(db_session
         "security": [],
         "financial_conditions": [],
         "national_regime": [],
+        "participant_conditions": [],
     }
     with pytest.raises(AIAnalysisError, match="Цитата"):
         await generate_ai_report(
@@ -364,10 +367,8 @@ async def test_ai_report_derives_and_validates_source_page_number(db_session):
 
 @pytest.mark.asyncio
 async def test_ai_report_marks_explicit_absence_of_national_regime(db_session):
-    tender, document, account = await _make_tender_with_document(
-        db_session,
-        text="В извещении прямо указано: меры национального режима не установлены.",
-    )
+    tender, document, account = await _make_tender_with_document(db_session)
+    document.extracted_text += "\nВ извещении прямо указано: меры национального режима не установлены."
     payload = json.loads(_valid_report_json(document.id))
     payload["national_regime"] = [{
         "type": "none",
@@ -386,3 +387,24 @@ async def test_ai_report_marks_explicit_absence_of_national_regime(db_session):
     assert report.structured_result["national_regime"][0]["type"] == "none"
     assert tender.national_regime_known is True
     assert tender.national_regime == []
+
+
+
+@pytest.mark.asyncio
+async def test_ai_report_extracts_sme_involvement_requirement(db_session):
+    tender, document, account = await _make_tender_with_document(db_session)
+    document.extracted_text += "\nУчастник обязан привлечь к исполнению контракта субъектов малого предпринимательства."
+    payload = json.loads(_valid_report_json(document.id))
+    payload["participant_conditions"] = [{
+        "type": "sme_involvement_required",
+        "text": "Требуется привлечение субъектов МСП",
+        "source_document_id": str(document.id),
+        "quote": "Участник обязан привлечь к исполнению контракта субъектов малого предпринимательства.",
+    }]
+    report = await generate_ai_report(
+        db_session, tender_id=tender.id, account_id=account.id,
+        client=StubAIClient(json.dumps(payload, ensure_ascii=False)),
+    )
+    await db_session.refresh(tender)
+    assert report.structured_result["participant_conditions"][0]["type"] == "sme_involvement_required"
+    assert tender.sme_participation_mode == "required_involvement"

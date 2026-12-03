@@ -132,6 +132,14 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
             Tender.id.in_(lot_category_match),
         ))
 
+    procurement_directions = filters.get("procurement_directions") or []
+    if isinstance(procurement_directions, str):
+        procurement_directions = [procurement_directions]
+    allowed_directions = {"equipment", "materials", "construction", "services"}
+    procurement_directions = [value for value in procurement_directions if value in allowed_directions]
+    if procurement_directions:
+        stmt = stmt.where(Tender.procurement_direction.in_(procurement_directions))
+
     customer_inns = filters.get("customer_inns") or []
     if isinstance(customer_inns, str):
         customer_inns = [customer_inns]
@@ -224,6 +232,13 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
     sme_only = filters.get("sme_only")
     if sme_only is not None:
         stmt = stmt.where(Tender.sme_only.is_(bool(sme_only)))
+    sme_modes = filters.get("sme_participation_modes") or []
+    if isinstance(sme_modes, str):
+        sme_modes = [sme_modes]
+    allowed_sme_modes = {"exclusive", "required_involvement", "unrestricted"}
+    sme_modes = [value for value in sme_modes if value in allowed_sme_modes]
+    if sme_modes:
+        stmt = stmt.where(Tender.sme_participation_mode.in_(sme_modes))
 
     for filter_name, column in (
         ("bid_security", Tender.bid_security_required),

@@ -111,6 +111,8 @@ function buildFilters(form) {
   if (form.submission_deadline_to) filters.submission_deadline_to = form.submission_deadline_to;
   if (form.national_regime.length) filters.national_regime = form.national_regime;
   if (form.national_regime_none) filters.national_regime_none = true;
+  if (form.sme_participation_modes.length) filters.sme_participation_modes = form.sme_participation_modes;
+  if (form.procurement_directions.length) filters.procurement_directions = form.procurement_directions;
   if (form.procurement_categories.length) filters.procurement_categories = form.procurement_categories;
   if (form.law) filters.law = form.law;
   if (form.region.trim()) filters.region = form.region.trim();
@@ -152,6 +154,8 @@ function describeFilters(filters) {
   if (filters.security_form_contains) parts.push(`форма обеспечения: ${filters.security_form_contains}`);
   if (filters.national_regime?.length) parts.push(`национальный режим: ${filters.national_regime.join(", ")}`);
   if (filters.national_regime_none) parts.push("без национальных ограничений");
+  if (filters.sme_participation_modes?.length) parts.push(`условия СМП: ${filters.sme_participation_modes.join(", ")}`);
+  if (filters.procurement_directions?.length) parts.push(`направление: ${filters.procurement_directions.join(", ")}`);
   if (filters.procurement_categories?.length) parts.push(`категория: ${filters.procurement_categories.map((x) => ({ goods: "товар", work: "работа", service: "услуга" }[x] || x)).join(", ")}`);
   if (filters.submission_deadline_days != null) parts.push(`срок подачи: ${filters.submission_deadline_days} дн.`);
   if (filters.independent_guarantee) parts.push(`независимая гарантия: ${filters.independent_guarantee}`);
@@ -454,6 +458,51 @@ export default function SearchTemplatesPage() {
         </select>
         <input type="number" min="0" max="100" step="0.1" placeholder="Обеспечение заявки от (%)" value={form.bid_security_percent_min} onChange={set("bid_security_percent_min")} />
         <input type="number" min="0" max="100" step="0.1" placeholder="Обеспечение контракта от (%)" value={form.contract_security_percent_min} onChange={set("contract_security_percent_min")} />
+        <div className="saved-key-form__field">
+          <span>Условия участия субъектов МСП</span>
+          {[
+            ["exclusive", "Только для СМП"],
+            ["required_involvement", "Требуется привлечение СМП"],
+            ["unrestricted", "Не ограничено участием только СМП"],
+          ].map(([value, label]) => (
+            <label key={value} className="saved-key-form__checkbox">
+              <input
+                type="checkbox"
+                checked={form.sme_participation_modes.includes(value)}
+                onChange={(e) => setForm((prev) => ({
+                  ...prev,
+                  sme_participation_modes: e.target.checked
+                    ? [...prev.sme_participation_modes, value]
+                    : prev.sme_participation_modes.filter((item) => item !== value),
+                }))}
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+        <div className="saved-key-form__field">
+          <span>Направление закупки</span>
+          {[
+            ["equipment", "Поставка оборудования"],
+            ["materials", "Поставка материалов"],
+            ["construction", "Строительно-монтажные работы"],
+            ["services", "Оказание услуг"],
+          ].map(([value, label]) => (
+            <label key={value} className="saved-key-form__checkbox">
+              <input
+                type="checkbox"
+                checked={form.procurement_directions.includes(value)}
+                onChange={(e) => setForm((prev) => ({
+                  ...prev,
+                  procurement_directions: e.target.checked
+                    ? [...prev.procurement_directions, value]
+                    : prev.procurement_directions.filter((item) => item !== value),
+                }))}
+              />
+              {label}
+            </label>
+          ))}
+        </div>
         <label className="saved-key-form__field">
           <span>Категория предмета закупки</span>
           <select

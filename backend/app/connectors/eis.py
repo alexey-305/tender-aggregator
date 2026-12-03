@@ -233,6 +233,38 @@ def _classify_procurement_category(subject: str | None) -> str | None:
     return next(iter(matches)) if len(matches) == 1 else None
 
 
+def _classify_procurement_direction(subject: str | None) -> str | None:
+    """Conservative high-level business direction; ambiguous objects stay unknown."""
+    import re
+
+    value = " ".join((subject or "").lower().split())
+    if not value:
+        return None
+    if any(re.search(pattern, value) for pattern in (
+        r"оказани[ея] услуг", r"услуг[аи] по", r"техническ\w* обслуживан",
+        r"консультац", r"перевозк", r"аренд", r"охран", r"уборк",
+    )):
+        return "services"
+    if any(re.search(pattern, value) for pattern in (
+        r"строительств", r"капитальн\w* ремонт", r"текущ\w* ремонт",
+        r"ремонт\w*", r"монтаж\w*", r"реконструкц", r"благоустройств",
+        r"демонтаж", r"снос здан",
+    )):
+        return "construction"
+    if any(re.search(pattern, value) for pattern in (
+        r"строительн\w* материал", r"материал\w*", r"сырь", r"кабел",
+        r"труб\w*", r"металлопрокат", r"бетон", r"песок", r"щебен",
+        r"цемент", r"арматур", r"пиломатериал", r"древесин",
+    )):
+        return "materials"
+    if any(re.search(pattern, value) for pattern in (
+        r"оборудован", r"насос", r"станок", r"компьютер", r"оргтехник",
+        r"автомобил", r"транспортн\w* средств", r"медицинск\w* техник",
+    )):
+        return "equipment"
+    return None
+
+
 def _parse_notification_xml(raw: bytes) -> RawTenderCard:
     """Разбор одного XML-файла epNotificationEF2020 из архива getDocsByOrgRegion."""
     root = ET.fromstring(raw)
@@ -720,6 +752,7 @@ class EisConnector(BaseConnector):
             "title": (data.get("subject") or card.external_id)[:1024],
             "subject": data.get("subject") or "",
             "procurement_category": _classify_procurement_category(data.get("subject")),
+            "procurement_direction": _classify_procurement_direction(data.get("subject")),
             "law": TenderLaw.FZ_44,
             "procedure_type": procedure_type,
             "status": TenderStatus.PUBLISHED,

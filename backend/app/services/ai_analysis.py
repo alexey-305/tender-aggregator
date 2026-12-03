@@ -87,10 +87,17 @@ REPORT_SYSTEM_PROMPT = """\
      "source_document_id": "<uuid документа>",
      "page_number": 2,
      "quote": "дословная цитата"}
+  ],
+  "participant_conditions": [
+    {"type": "sme_only | sme_involvement_required | unrestricted",
+     "text": "условие участия субъектов МСП",
+     "source_document_id": "<uuid документа>",
+     "page_number": 2,
+     "quote": "дословная цитата"}
   ]
 }
 
-КРИТИЧЕСКИ ВАЖНО: каждый элемент requirements/risks/key_dates/security/financial_conditions обязан \
+КРИТИЧЕСКИ ВАЖНО: каждый элемент requirements/risks/key_dates/security/financial_conditions/national_regime/participant_conditions обязан \
 иметь source_document_id, РЕАЛЬНО присутствующий среди переданных тебе [DOC id=...], \
 и quote — дословную (или близкую к дословной) цитату, которую действительно можно \
 найти в тексте этого документа. Если в тексте есть маркеры [PAGE:n], укажи page_number \
@@ -213,12 +220,12 @@ def _parse_report_json(raw_text: str, known_documents: dict[uuid.UUID, str]) -> 
     if not isinstance(data, dict):
         raise AIAnalysisError(f"Ожидался JSON-объект, получено: {type(data).__name__}")
 
-    required_keys = {"summary", "requirements", "risks", "key_dates", "security", "financial_conditions", "national_regime"}
+    required_keys = {"summary", "requirements", "risks", "key_dates", "security", "financial_conditions", "national_regime", "participant_conditions"}
     missing = required_keys - data.keys()
     if missing:
         raise AIAnalysisError(f"В ответе модели отсутствуют обязательные поля: {sorted(missing)}")
 
-    for category in ("requirements", "risks", "key_dates", "security", "financial_conditions", "national_regime"):
+    for category in ("requirements", "risks", "key_dates", "security", "financial_conditions", "national_regime", "participant_conditions"):
         items = data[category]
         if not isinstance(items, list):
             raise AIAnalysisError(f"Поле '{category}' должно быть списком, получено: {type(items).__name__}")
@@ -263,6 +270,11 @@ def _parse_report_json(raw_text: str, known_documents: dict[uuid.UUID, str]) -> 
                     raise AIAnalysisError(f"Неизвестный тип national_regime: {item.get('type')!r}")
                 if item.get("legal_basis") is not None and not isinstance(item.get("legal_basis"), str):
                     raise AIAnalysisError("legal_basis должен быть строкой или null")
+
+            if category == "participant_conditions":
+                if item.get("type") not in {"sme_only", "sme_involvement_required", "unrestricted"}:
+                    raise AIAnalysisError(f"Неизвестный тип participant_conditions: {item.get('type')!r}")
+
 
             if category == "financial_conditions":
                 allowed_types = {"advance", "bid_security", "contract_security", "independent_guarantee", "payment_terms"}
@@ -374,6 +386,20 @@ async def generate_ai_report(
         ))
         if legal_bases:
             financial_fields["national_regime_basis"] = "; ".join(legal_bases)
+
+    participant_items = structured_result.get("participant_conditions", [])
+    if participant_items:
+        participant_types = {item["type"] for item in participant_items}
+        if len(participant_types) > 1:
+            raise AIAnalysisError("Модель вернула противоречивые условия участия субъектов МСП")
+        participant_type = next(iter(participant_types))
+        financial_fields["sme_participation_mode"] = {
+            "sme_only": "exclusive",
+            "sme_involvement_required": "required_involvement",
+            "unrestricted": "unrestricted",
+        }[participant_type]
+        financial_fields["sme_only"] = participant_type == "sme_only"
+
 
     if financial_fields:
         from app.models import ChangeKind, TenderChange
