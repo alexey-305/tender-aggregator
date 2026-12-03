@@ -240,13 +240,16 @@ def should_send_digest_now(account: Account, now: datetime) -> bool:
     bucket = _notification_time_bucket(account.notification_time)
     if bucket is None:
         return False
-    now_moscow = now.astimezone(MOSCOW_TZ)
+    now_moscow = _as_aware_utc(now).astimezone(MOSCOW_TZ)
     if (now_moscow.hour, now_moscow.minute // CHECK_INTERVAL_MINUTES) != bucket:
         return False
 
     if account.last_digest_sent_at is not None:
         last_sent = _as_aware_utc(account.last_digest_sent_at)
-        days_since = (now.date() - last_sent.astimezone(MOSCOW_TZ).date()).days
+        # Сравниваем календарные даты в одном часовом поясе. Использование
+        # now.date() (UTC) ошибочно блокировало ежедневную отправку в первые
+        # три часа МСК, когда локальная дата уже сменилась, а UTC — ещё нет.
+        days_since = (now_moscow.date() - last_sent.astimezone(MOSCOW_TZ).date()).days
         if days_since < account.notification_frequency_days:
             return False
 
@@ -313,8 +316,17 @@ async def send_digest_for_account(session: AsyncSession, account: Account, now: 
 
 async def run_notification_digests(session: AsyncSession) -> int:
     now = datetime.now(timezone.utc)
+    # Блокировка строки аккаунта сериализует параллельные прогоны Celery:
+    # второй воркер пропустит уже обрабатываемый аккаунт и не отправит
+    # повторный дайджест в том же временном окне.
     accounts = (
-        (await session.execute(select(Account).where(Account.notifications_enabled.is_(True))))
+        (
+            await session.execute(
+                select(Account)
+                .where(Account.notifications_enabled.is_(True))
+                .with_for_update(skip_locked=True)
+            )
+        )
         .scalars()
         .all()
     )
