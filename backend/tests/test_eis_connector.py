@@ -17,6 +17,8 @@
 
 from datetime import datetime
 
+import pytest
+
 from app.connectors.eis import EisConnector, _parse_notification_xml
 
 # Структура тегов — настоящий (упрощённый до нужных узлов) слепок реального
