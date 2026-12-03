@@ -179,10 +179,16 @@ export default function SearchTemplatesPage() {
     e.preventDefault();
     setError(null);
     const firstTerm = form.q.trim() || form.include_terms.split("\n").map((x) => x.trim()).find(Boolean);
-    if (!firstTerm) return;
-
     const filters = buildFilters(form);
-    const payload = { name: firstTerm, filters };
+    if (!Object.keys(filters).length) {
+      setError("Добавьте хотя бы одно условие поиска");
+      return;
+    }
+    // Профиль может состоять только из структурированных условий — текстовый
+    // запрос не обязателен. Если ключевых слов нет, используем краткое
+    // описание фильтров в качестве названия профиля.
+    const profileName = firstTerm || describeFilters(filters).slice(0, 80) || "Фильтр закупок";
+    const payload = { name: profileName, filters };
 
     if (usingMock) {
       setTemplates((prev) => [

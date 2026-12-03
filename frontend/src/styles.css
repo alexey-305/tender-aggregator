@@ -2230,3 +2230,17 @@ body {
   border-radius: 2px;
   padding: 0 1px;
 }
+
+
+.workspace-list__card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 9px;
+  margin: 0 0 7px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+.workspace-list__card-meta span {
+  overflow-wrap: anywhere;
+}

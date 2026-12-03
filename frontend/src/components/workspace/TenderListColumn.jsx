@@ -163,6 +163,31 @@ export default function TenderListColumn({
                   </div>
                 ))}
                 <div className="workspace-list__card-customer">{tender.customer?.name || "—"}</div>
+                <div className="workspace-list__card-meta">
+                  <span>{tender.region || "Регион не указан"}</span>
+                  <span>
+                    Заявка: {tender.bid_security_required === false
+                      ? "не требуется"
+                      : tender.bid_security_amount != null
+                        ? formatMoney(tender.bid_security_amount, tender.currency)
+                        : tender.bid_security_percent != null
+                          ? `${tender.bid_security_percent}%`
+                          : tender.bid_security_required === true ? "требуется" : "не указано"}
+                  </span>
+                  <span>
+                    Контракт: {tender.contract_security_required === false
+                      ? "не требуется"
+                      : tender.contract_security_amount != null
+                        ? formatMoney(tender.contract_security_amount, tender.currency)
+                        : tender.contract_security_percent != null
+                          ? `${tender.contract_security_percent}%`
+                          : tender.contract_security_required === true ? "требуется" : "не указано"}
+                  </span>
+                  {tender.sme_only === true && <span>Только СМП</span>}
+                  {tender.advance_percent != null && <span>Аванс: {tender.advance_percent}%</span>}
+                  {tender.national_regime?.length > 0 && <span>Нац. режим: {tender.national_regime.join(", ")}</span>}
+                  {tender.independent_guarantee_required === true && <span>Независимая гарантия</span>}
+                </div>
                 <div className="workspace-list__card-bottom">
                   <span className="workspace-list__card-money">
                     {formatMoney(tender.nmck, tender.currency)}
