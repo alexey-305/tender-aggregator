@@ -428,3 +428,12 @@ async def test_won_44fz_without_contract_draft_timestamp_has_no_false_deadline(d
     await db_session.flush()
 
     assert await collect_reminders_for_account(db_session, account.id) == []
+
+
+
+def test_223_contract_deadline_uses_moscow_calendar_date():
+    tender = _tender(law=TenderLaw.FZ_223, procedure_type=ProcedureType.ELECTRONIC_AUCTION)
+    # 22:30 UTC is already the next calendar day in Moscow (01:30 MSK).
+    published = datetime(2026, 12, 1, 22, 30, tzinfo=timezone.utc)
+    protocol = _protocol(uuid.uuid4(), published_at=published)
+    assert compute_contract_deadline(tender, protocol) == date(2026, 12, 22)

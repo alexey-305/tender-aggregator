@@ -73,7 +73,18 @@ function contractSigningInfo(tender, protocols) {
     if (!competitive) {
       return "Для неконкурентного или нераспознанного способа закупки срок определяется положением о закупке заказчика и условиями извещения; универсальная дата не рассчитывается.";
     }
-    const deadline = new Date(protocol.published_at);
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Europe/Moscow",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date(protocol.published_at));
+    const dateParts = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    const deadline = new Date(Date.UTC(
+      Number(dateParts.year),
+      Number(dateParts.month) - 1,
+      Number(dateParts.day),
+    ));
     deadline.setUTCDate(deadline.getUTCDate() + 20);
     const dateText = new Intl.DateTimeFormat("ru-RU", {
       dateStyle: "long",

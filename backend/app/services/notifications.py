@@ -141,7 +141,8 @@ def compute_contract_deadline(tender: Tender, protocol: TenderProtocol | None) -
     if tender.procedure_type not in competitive_types:
         return None
 
-    return protocol.published_at.date() + timedelta(days=20)
+    published_moscow = _as_aware_utc(protocol.published_at).astimezone(MOSCOW_TZ)
+    return published_moscow.date() + timedelta(days=20)
 
 async def collect_reminders_for_account(session: AsyncSession, account_id) -> list[ReminderItem]:
     now = datetime.now(timezone.utc)
