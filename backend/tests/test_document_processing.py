@@ -94,6 +94,7 @@ async def test_process_document_downloads_and_extracts_text(db_session, local_fi
     assert document.extracted_text is not None
     assert "Ноутбук" in document.extracted_text
     assert "89990" in document.extracted_text
+    assert document.needs_reprocessing is False
     changes = (
         await db_session.execute(
             select(TenderChange).where(
@@ -222,3 +223,44 @@ async def test_documents_endpoint_returns_truncated_preview(db_session):
     assert body[0]["is_current"] is True
     assert len(body[0]["extracted_text_preview"]) == 501  # 500 символов + "…"
     assert body[0]["extracted_text_preview"].endswith("…")
+
+
+
+@pytest.mark.asyncio
+async def test_mark_documents_for_reprocessing_preserves_existing_text(db_session):
+    from app.services.document_processing import mark_documents_for_reprocessing
+
+    tender = Tender(
+        registry_number="TEST-DOC-REPROCESS-01",
+        title="Поставка насосов",
+        subject="Поставка насосов",
+        law=TenderLaw.FZ_44,
+    )
+    db_session.add(tender)
+    await db_session.flush()
+    current = TenderDocument(
+        tender_id=tender.id,
+        file_name="tz.pdf",
+        file_url="https://example.invalid/tz.pdf",
+        is_current=True,
+        is_indexed=True,
+        extracted_text="Старый извлечённый текст",
+    )
+    old_version = TenderDocument(
+        tender_id=tender.id,
+        file_name="tz.pdf",
+        file_url="https://example.invalid/tz-old.pdf",
+        is_current=False,
+        is_indexed=True,
+        extracted_text="Историческая редакция",
+    )
+    db_session.add_all([current, old_version])
+    await db_session.flush()
+
+    queued = await mark_documents_for_reprocessing(db_session, tender_id=tender.id)
+
+    assert queued == 1
+    assert current.needs_reprocessing is True
+    assert current.is_indexed is True
+    assert current.extracted_text == "Старый извлечённый текст"
+    assert old_version.needs_reprocessing is False

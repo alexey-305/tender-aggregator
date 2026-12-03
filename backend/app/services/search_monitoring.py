@@ -438,6 +438,7 @@ async def run_template_monitoring(session: AsyncSession, template: SearchTemplat
                     "delivery_region": "регион поставки",
                     "document": "документация",
                     "document_indexed": "документ обработан и добавлен в полнотекстовый поиск",
+                    "document_reprocessed": "текст документа повторно извлечён и переиндексирован",
                     "document_version": "новая версия документации",
                     "lot_added": "позиции закупки",
                     "final_price": "цена контракта",

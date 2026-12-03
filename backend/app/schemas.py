@@ -283,6 +283,7 @@ class TenderDocumentOut(BaseModel):
     file_url: str
     document_type: str | None = None
     is_indexed: bool
+    needs_reprocessing: bool = False
     # Текст отдаём целиком только через отдельный эндпоинт/поиск — здесь
     # усечённый превью, чтобы не раздувать список документов тендера.
     extracted_text_preview: str | None = None

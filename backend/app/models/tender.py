@@ -197,6 +197,9 @@ class TenderDocument(UUIDPrimaryKeyMixin, Base):
     # Заполняется на этапе 7 (документы и OCR) — пока документ только хранится.
     extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_indexed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Отдельный флаг повторного извлечения: старый текст остаётся доступен
+    # для поиска, пока новая версия алгоритма не обработает файл успешно.
+    needs_reprocessing: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
 class TenderOrigin(UUIDPrimaryKeyMixin, Base):

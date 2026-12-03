@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import TenderDocument
@@ -89,9 +89,12 @@ async def process_document(session: AsyncSession, document: TenderDocument) -> b
             new_value=f"v{latest_version + 1}: {document.file_name}",
         ))
     else:
+        was_indexed = document.is_indexed
+        old_text_available = bool(document.extracted_text)
         document.content_sha256 = content_hash
         document.extracted_text = text
         document.is_indexed = True
+        document.needs_reprocessing = False
         # Первичная индексация может сделать ранее загруженную закупку
         # совпадающей с поисковым профилем только по содержимому вложения.
         # Фиксируем событие, чтобы следующий цикл мониторинга повторно
@@ -100,8 +103,8 @@ async def process_document(session: AsyncSession, document: TenderDocument) -> b
         session.add(TenderChange(
             tender_id=document.tender_id,
             kind=ChangeKind.FIELD_UPDATED,
-            field_name="document_indexed",
-            old_value="текст не обработан",
+            field_name="document_reprocessed" if was_indexed and old_text_available else "document_indexed",
+            old_value="предыдущий текст" if was_indexed and old_text_available else "текст не обработан",
             new_value=f"текст извлечён и индексирован: {document.file_name}",
         ))
     return True
@@ -113,8 +116,11 @@ async def process_pending_documents(session: AsyncSession) -> int:
             await session.execute(
                 select(TenderDocument)
                 .where(
-                    TenderDocument.is_indexed.is_(False),
                     TenderDocument.is_current.is_(True),
+                    or_(
+                        TenderDocument.is_indexed.is_(False),
+                        TenderDocument.needs_reprocessing.is_(True),
+                    ),
                 )
                 .limit(MAX_PENDING_PER_RUN)
             )
@@ -155,3 +161,28 @@ async def process_pending_documents(session: AsyncSession) -> int:
         )
 
     return processed
+
+
+
+async def mark_documents_for_reprocessing(
+    session: AsyncSession, *, tender_id=None
+) -> int:
+    """Queue current document versions for a safe OCR/text extraction retry.
+
+    Existing extracted text stays indexed until a successful reprocessing
+    replaces it. Failed downloads/extractions leave needs_reprocessing=True,
+    so the normal Celery worker retries them later.
+    """
+    stmt = (
+        update(TenderDocument)
+        .where(
+            TenderDocument.is_current.is_(True),
+            TenderDocument.needs_reprocessing.is_(False),
+        )
+        .values(needs_reprocessing=True)
+    )
+    if tender_id is not None:
+        stmt = stmt.where(TenderDocument.tender_id == tender_id)
+    result = await session.execute(stmt)
+    await session.commit()
+    return int(result.rowcount or 0)
