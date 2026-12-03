@@ -762,7 +762,8 @@ class EisConnector(BaseConnector):
             "publish_date": publish_dt.date() if publish_dt else None,
             # Реальный баг (2026-11-25): startDT (дата начала подачи заявок) не
             # разбирался вообще — поле всегда оставалось NULL.
-            "submission_start_date": _parse_dt(data.get("submission_start_date")),
+            "submission_start_date": _parse_date_with_time_flag(data.get("submission_start_date"))[0],
+        "submission_start_date_has_time": _parse_date_with_time_flag(data.get("submission_start_date"))[1],
             "submission_end_date": submission_end_date,
             "submission_end_date_has_time": submission_end_date_has_time,
             "procedure_date": procedure_date,

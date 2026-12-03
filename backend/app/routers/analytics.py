@@ -216,6 +216,20 @@ async def customer_analytics(
         .order_by(func.extract("year", Tender.procedure_date))
     )
 
+    top_procurements = await db.execute(
+        select(
+            TenderLot.subject,
+            TenderLot.okpd2,
+            TenderLot.procurement_category,
+            func.count(func.distinct(TenderLot.tender_id)).label("tenders_count"),
+        )
+        .join(Tender, Tender.id == TenderLot.tender_id)
+        .where(Tender.customer_id == customer_id)
+        .group_by(TenderLot.subject, TenderLot.okpd2, TenderLot.procurement_category)
+        .order_by(func.count(func.distinct(TenderLot.tender_id)).desc())
+        .limit(10)
+    )
+
     winners = await db.execute(
         select(
             Organization.id,
@@ -260,6 +274,15 @@ async def customer_analytics(
                 "nmck_total": float(total or 0),
             }
             for year, currency, count, total in history_rows.all()
+        ],
+        "top_procurements": [
+            {
+                "subject": subject,
+                "okpd2": okpd2,
+                "category": category,
+                "tenders_count": int(count or 0),
+            }
+            for subject, okpd2, category, count in top_procurements.all()
         ],
         "top_winners": [
             {

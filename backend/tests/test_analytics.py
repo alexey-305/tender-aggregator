@@ -139,6 +139,7 @@ async def test_customer_analytics_reports_activity_reduction_and_winners(db_sess
         assert payload["top_winners"][0]["name"] == "Winner LLC"
         assert payload["top_winners"][0]["wins"] == 1
         assert [row["year"] for row in payload["history_by_year"]] == [2024, 2025]
+        assert payload["top_procurements"] == []
     finally:
         app.dependency_overrides.clear()
 

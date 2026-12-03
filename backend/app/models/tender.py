@@ -44,6 +44,7 @@ class Tender(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     publish_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     submission_start_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    submission_start_date_has_time: Mapped[bool] = mapped_column(Boolean, default=True)
     submission_end_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     submission_end_date_has_time: Mapped[bool] = mapped_column(Boolean, default=True)
     procedure_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

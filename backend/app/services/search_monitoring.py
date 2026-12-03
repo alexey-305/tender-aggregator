@@ -354,14 +354,20 @@ async def find_template_tenders(session: AsyncSession, filters: dict) -> list[Te
             )
         )
 
-    try:
-        if terms:
+    use_postgres_text_fallback = bool(terms)
+    if terms:
+        try:
             ids = await search_template_ids(filters or {})
-            if not ids:
-                return []
-            stmt = stmt.where(Tender.id.in_([uuid.UUID(value) for value in ids]))
-    except IndexUnavailableError:
-        # Fallback по тексту карточки и актуальным версиям вложений в PostgreSQL.
+            if ids:
+                stmt = stmt.where(Tender.id.in_([uuid.UUID(value) for value in ids]))
+                use_postgres_text_fallback = False
+            # Empty index result is not proof of no match: document processing
+            # and index refresh are asynchronous. Search Postgres in that case.
+        except IndexUnavailableError:
+            # Fallback по тексту карточки и актуальным версиям вложений в PostgreSQL.
+            pass
+
+    if use_postgres_text_fallback:
         term_clauses = [
             or_(
                 Tender.title.ilike("%" + term + "%"),

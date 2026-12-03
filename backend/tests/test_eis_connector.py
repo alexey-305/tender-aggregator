@@ -303,3 +303,12 @@ async def test_list_tenders_deduplicates_same_purchase_from_multiple_document_ty
 
     refs = await connector.list_tenders(since=datetime(2026, 12, 1, tzinfo=timezone.utc))
     assert len(refs) == 1
+
+
+
+def test_submission_start_date_date_only_flag():
+    from app.connectors.eis import _parse_date_with_time_flag
+
+    parsed, has_time = _parse_date_with_time_flag("2026-12-03")
+    assert parsed is not None
+    assert has_time is False

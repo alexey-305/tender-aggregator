@@ -447,3 +447,12 @@ def test_extract_tender_defaults_maps_to_real_tender_columns():
     # "href" — внутреннее имя поля в card.data, у самой модели Tender такой
     # колонки нет — defaults не должны его протащить как есть.
     assert "href" not in defaults
+
+
+
+def test_223_submission_start_date_preserves_date_only_flag():
+    from app.connectors.eis import _parse_date_with_time_flag
+
+    parsed, has_time = _parse_date_with_time_flag("2026-12-03")
+    assert parsed is not None
+    assert has_time is False

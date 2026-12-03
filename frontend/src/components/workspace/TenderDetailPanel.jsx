@@ -559,7 +559,7 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
       <div className="detail-section" key="schedule">
         <SectionTitle>Полный график дат</SectionTitle>
         <Row label="Публикация" value={formatDate(tender.publish_date)} />
-        <Row label="Начало подачи заявок" value={formatDateTime(tender.submission_start_date)} />
+        <Row label="Начало подачи заявок" value={formatProcedureDateTime(tender.submission_start_date, tender.submission_start_date_has_time)} />
         <Row label="Окончание подачи заявок" value={formatProcedureDateTime(tender.submission_end_date, tender.submission_end_date_has_time)} />
         {/* Правки пользователя, п.6: не дорисовываем 00:00, которого нет в
            источнике — см. formatProcedureDateTime и *_has_time флаги. */}

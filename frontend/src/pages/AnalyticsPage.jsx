@@ -213,6 +213,19 @@ export default function AnalyticsPage() {
               </table>
             </div>
           ) : <p className="page__hint">В датах процедур нет данных для построения истории по годам.</p>}
+          <h3>Что заказчик закупает чаще всего</h3>
+          {customerDetail.top_procurements?.length ? (
+            <div className="analytics-table-wrap">
+              <table className="analytics-table">
+                <thead><tr><th>Предмет позиции</th><th>ОКПД2</th><th>Закупок</th></tr></thead>
+                <tbody>{customerDetail.top_procurements.map((row, index) => (
+                  <tr key={`${row.okpd2 || "no-code"}-${index}`}>
+                    <td>{row.subject}</td><td>{row.okpd2 || "—"}</td><td>{row.tenders_count}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          ) : <p className="page__hint">В загруженных лотах заказчика пока нет достаточных данных о товарных позициях.</p>}
           <h3>Чаще всего выигрывают</h3>
           {customerDetail.top_winners.length ? customerDetail.top_winners.map((winner) => (
             <div className="analytics-status-row" key={winner.id}>

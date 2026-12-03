@@ -241,3 +241,33 @@ async def test_postgres_fallback_searches_current_document_text_and_applies_excl
         },
     )
     assert [item.id for item in results] == [included.id]
+
+
+
+@pytest.mark.asyncio
+async def test_empty_opensearch_result_falls_back_to_postgres_document_text(db_session, monkeypatch):
+    tender = await _make_tender(
+        db_session,
+        registry_number="TEST-MON-EMPTY-INDEX-0001",
+        region=REGION,
+        created_at=datetime.now(timezone.utc),
+    )
+    db_session.add(TenderDocument(
+        tender_id=tender.id,
+        file_name="ТЗ.pdf",
+        file_url="https://example.test/empty-index.pdf",
+        is_indexed=True,
+        is_current=True,
+        extracted_text="Насосное оборудование промышленное",
+    ))
+    await db_session.flush()
+
+    async def empty_index(_filters):
+        return []
+
+    monkeypatch.setattr(search_monitoring, "search_template_ids", empty_index)
+    results = await search_monitoring.find_template_tenders(
+        db_session,
+        {"include_terms": ["насосное оборудование"], "regions": [REGION]},
+    )
+    assert [item.id for item in results] == [tender.id]

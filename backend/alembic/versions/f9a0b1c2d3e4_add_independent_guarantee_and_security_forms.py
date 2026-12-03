@@ -16,6 +16,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    op.add_column("tenders", sa.Column("submission_start_date_has_time", sa.Boolean(), nullable=False, server_default=sa.true()))
     op.add_column("tenders", sa.Column("submission_end_date_has_time", sa.Boolean(), nullable=False, server_default=sa.true()))
     op.add_column("tenders", sa.Column("bid_security_percent", sa.Numeric(7, 3), nullable=True))
     op.add_column("tenders", sa.Column("contract_security_percent", sa.Numeric(7, 3), nullable=True))
@@ -26,6 +27,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_column("tenders", "submission_end_date_has_time")
+    op.drop_column("tenders", "submission_start_date_has_time")
     op.drop_column("tenders", "contract_security_form")
     op.drop_column("tenders", "bid_security_form")
     op.drop_column("tenders", "independent_guarantee_required")
