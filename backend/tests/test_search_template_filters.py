@@ -21,7 +21,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models import Organization, ProcedureType, Tender, TenderLaw, TenderStatus
-from app.services.search_monitoring import apply_search_template_filters
+from app.services.search_monitoring import apply_search_template_filters, find_template_tenders
 
 REGION = "ТЕСТ-КЛЮЧИ-РЕГИОН"
 
@@ -207,3 +207,57 @@ async def test_customer_filter_by_inn_or_name(db_session):
     by_name = await _run(db_session, {"customer": "школа"})
     assert str(school_tender.id) in by_name
     assert str(hospital_tender.id) not in by_name
+
+
+
+@pytest.mark.asyncio
+async def test_profile_fulltext_uses_document_index_ids_and_does_not_require_subject_match(db_session, monkeypatch):
+    # В документе закупки найден ключ, хотя в названии/предмете закупки его нет.
+    document_only = await _make_tender(
+        db_session,
+        registry_number="TEST-KEYS-DOC-0001",
+        subject="Поставка оборудования для предприятия",
+        title="Поставка оборудования",
+    )
+    other = await _make_tender(
+        db_session,
+        registry_number="TEST-KEYS-DOC-0002",
+        subject="Поставка канцелярских товаров",
+        title="Канцелярия",
+    )
+    await db_session.commit()
+
+    async def fake_search_template_ids(filters):
+        assert filters["q"] == "насосная станция"
+        return [str(document_only.id)]
+
+    monkeypatch.setattr(
+        "app.services.search_monitoring.search_template_ids",
+        fake_search_template_ids,
+    )
+    matches = await find_template_tenders(db_session, {"q": "насосная станция"})
+    assert [str(item.id) for item in matches] == [str(document_only.id)]
+    assert str(other.id) not in {str(item.id) for item in matches}
+
+
+@pytest.mark.asyncio
+async def test_profile_exclusions_apply_without_inclusion_terms(db_session):
+    allowed = await _make_tender(
+        db_session,
+        registry_number="TEST-KEYS-EXC-0001",
+        subject="Поставка промышленного насоса",
+    )
+    excluded = await _make_tender(
+        db_session,
+        registry_number="TEST-KEYS-EXC-0002",
+        subject="Аренда промышленного насоса",
+    )
+    await db_session.commit()
+
+    matches = await find_template_tenders(
+        db_session,
+        {"exclude_terms": ["аренда"]},
+    )
+    ids = {str(item.id) for item in matches}
+    assert str(allowed.id) in ids
+    assert str(excluded.id) not in ids

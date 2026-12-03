@@ -16,6 +16,7 @@ Notification с channel=EMAIL, которое никуда не отправит
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -183,7 +184,7 @@ async def find_template_tenders(session: AsyncSession, filters: dict) -> list[Te
             ids = await search_template_ids(filters or {})
             if not ids:
                 return []
-            stmt = stmt.where(Tender.id.in_(ids))
+            stmt = stmt.where(Tender.id.in_([uuid.UUID(value) for value in ids]))
         if excluded and not terms:
             for term in excluded:
                 stmt = stmt.where(~or_(
