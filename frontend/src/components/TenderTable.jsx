@@ -40,7 +40,7 @@ export default function TenderTable({ tenders, onToggleFavorite, onAddToWorkboar
       <thead>
         <tr>
           <th></th>
-          {onToggleCompare && <th>Сравнить</th>}
+          {onToggleCompare && <th>Выбрать</th>}
           <th>Номер / Закон</th>
           <th>Предмет закупки</th>
           <th>Заказчик</th>
@@ -71,7 +71,6 @@ export default function TenderTable({ tenders, onToggleFavorite, onAddToWorkboar
                   aria-label={`Добавить закупку ${t.registry_number} к сравнению`}
                   checked={compareIds.has(t.id)}
                   onChange={() => onToggleCompare(t)}
-                  disabled={!compareIds.has(t.id) && compareIds.size >= 4}
                 />
               </td>
             )}

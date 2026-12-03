@@ -207,7 +207,7 @@ export default function TendersPage({ forceView, favoritesOnly = false }) {
       const next = new Set(previous);
       if (next.has(tender.id)) {
         next.delete(tender.id);
-      } else if (next.size < 4) {
+      } else {
         next.add(tender.id);
       }
       return next;
@@ -231,10 +231,11 @@ export default function TendersPage({ forceView, favoritesOnly = false }) {
 
       {compareIds.size > 0 && (
         <div className="compare-toolbar">
-          <span>Выбрано для сравнения: {compareIds.size} из 4</span>
-          <button type="button" className="btn-primary" onClick={() => setShowCompare(true)} disabled={compareItems.length < 2}>
-            Сравнить закупки
+          <span>Выбрано закупок: {compareIds.size}</span>
+          <button type="button" className="btn-primary" onClick={() => setShowCompare(true)} disabled={compareItems.length < 2 || compareItems.length > 4}>
+            Сравнить (2–4)
           </button>
+          {compareItems.length > 4 && <span className="page__hint">Для сравнения оставьте не более четырёх закупок. Экспортировать можно весь выбранный список.</span>}
           <button type="button" className="btn-secondary" onClick={() => { setCompareIds(new Set()); setShowCompare(false); }}>
             Очистить выбор
           </button>
@@ -263,7 +264,7 @@ export default function TendersPage({ forceView, favoritesOnly = false }) {
         {exportError && <span className="page__hint">{exportError}</span>}
       </div>
 
-      {showCompare && compareItems.length >= 2 && (
+      {showCompare && compareItems.length >= 2 && compareItems.length <= 4 && (
         <TenderCompareTable tenders={compareItems} onClose={() => setShowCompare(false)} />
       )}
 
