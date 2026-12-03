@@ -23,6 +23,15 @@ const PROCEDURE_TYPES = [
   { value: "иное", label: "Иное" },
 ];
 
+
+function procedureTypesForLaws(laws = []) {
+  const selected = new Set(laws);
+  if (selected.size === 1 && selected.has("44-ФЗ")) {
+    return PROCEDURE_TYPES.filter((item) => !["запрос предложений", "иное"].includes(item.value));
+  }
+  return PROCEDURE_TYPES;
+}
+
 const EMPTY_FORM = {
   q: "",
   law: "",
@@ -186,6 +195,15 @@ export default function SearchTemplatesPage() {
   };
 
   useEffect(load, []);
+  useEffect(() => {
+    const allowed = new Set(procedureTypesForLaws(form.laws).map((item) => item.value));
+    setForm((previous) => {
+      const nextTypes = previous.procedure_types.filter((value) => allowed.has(value));
+      return nextTypes.length === previous.procedure_types.length
+        ? previous
+        : { ...previous, procedure_types: nextTypes };
+    });
+  }, [form.laws]);
   useEffect(() => {
     api.getSearchDictionaries().then(setDictionaries).catch(() => {});
   }, []);
@@ -401,7 +419,7 @@ export default function SearchTemplatesPage() {
         </div>
         <div className="saved-key-form__field">
           <span>Способ закупки</span>
-          {PROCEDURE_TYPES.filter((p) => p.value).map((p) => (
+          {procedureTypesForLaws(form.laws).filter((p) => p.value).map((p) => (
             <label key={p.value} className="saved-key-form__checkbox">
               <input
                 type="checkbox"
