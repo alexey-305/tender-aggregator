@@ -81,10 +81,11 @@ async def build_document_matches(
             match_type = "literal"
             matched_term = term
             for variant in expand_search_term(term):
-                position = lowered.find(variant.lower())
-                if position >= 0:
-                    found = (position, variant)
-                    matched_term = variant
+                pattern = re.compile(r"(?<![\w-])" + re.escape(variant) + r"(?![\w-])", re.IGNORECASE)
+                match = pattern.search(text)
+                if match:
+                    found = (match.start(), match.group(0))
+                    matched_term = match.group(0)
                     match_type = "literal" if variant.lower() == term.lower() else "synonym"
                     break
             if found is None:
