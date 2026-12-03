@@ -2199,3 +2199,34 @@ body {
   color: var(--accent);
   font-weight: 700;
 }
+
+
+.detail-document-match {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.detail-document-match:last-child { border-bottom: 0; }
+.detail-document-match__heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.detail-document-match__heading span,
+.detail-document-match__term {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.detail-document-match p {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.detail-document-match mark,
+.workspace-list__document-match-snippet mark {
+  background: var(--accent-soft);
+  color: var(--text);
+  border-radius: 2px;
+  padding: 0 1px;
+}

@@ -19,6 +19,7 @@ export default function WorkspacePage() {
   const [selectedTenderId, setSelectedTenderId] = useState(null);
   const [savedTenders, setSavedTenders] = useState([]);
   const [savedError, setSavedError] = useState(null);
+  const [documentMatches, setDocumentMatches] = useState({});
 
   // Клик по сохранённому ключу в сайдбаре ведёт на "/?template=<id>&label=…"
   useEffect(() => {
@@ -122,9 +123,11 @@ export default function WorkspacePage() {
           onSelectTender={setSelectedTenderId}
           savedByTenderId={savedByTenderId}
           statusColors={statusColors}
+          onDocumentMatchesChange={setDocumentMatches}
         />
         <TenderDetailPanel
           tenderId={selectedTenderId}
+          documentMatches={documentMatches[selectedTenderId] || []}
           savedTender={selectedTenderId ? savedByTenderId.get(selectedTenderId) : null}
           enabledQuickStatuses={enabledQuickStatuses}
           statusColors={statusColors}

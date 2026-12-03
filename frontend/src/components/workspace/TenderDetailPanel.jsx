@@ -54,6 +54,19 @@ const SECTION_ICONS = {
   "Метки": "🏷️",
 };
 
+function highlightDocumentSnippet(snippet, matchedTerm) {
+  if (!snippet || !matchedTerm) return snippet;
+  const index = snippet.toLocaleLowerCase("ru-RU").indexOf(matchedTerm.toLocaleLowerCase("ru-RU"));
+  if (index < 0) return snippet;
+  return (
+    <>
+      {snippet.slice(0, index)}
+      <mark>{snippet.slice(index, index + matchedTerm.length)}</mark>
+      {snippet.slice(index + matchedTerm.length)}
+    </>
+  );
+}
+
 function SectionTitle({ children }) {
   // children иногда приходит не одной строкой, а массивом JSX-узлов (когда в
   // заголовке есть счётчик вида "Лоты / позиции ({count})") — склеиваем в
@@ -97,6 +110,7 @@ function formatProcedureDateTime(value, hasTime) {
 
 export default function TenderDetailPanel({
   tenderId,
+  documentMatches = [],
   savedTender,
   enabledQuickStatuses,
   statusColors,
@@ -278,6 +292,28 @@ export default function TenderDetailPanel({
             )}
           </div>
 
+          {documentMatches.length > 0 && (
+            <section className="detail-section detail-document-matches">
+              <SectionTitle>Совпадения в документации ({documentMatches.length})</SectionTitle>
+              {documentMatches.map((match, index) => (
+                <article className="detail-document-match" key={match.document_id || index}>
+                  <div className="detail-document-match__heading">
+                    {match.file_url ? (
+                      <a href={match.file_url} target="_blank" rel="noreferrer">{match.file_name}</a>
+                    ) : (
+                      <strong>{match.file_name}</strong>
+                    )}
+                    {match.page_number ? <span>стр. {match.page_number}</span> : null}
+                  </div>
+                  <div className="detail-document-match__term">
+                    Совпадение: <strong>{match.matched_term}</strong>
+                    {match.match_type === "wordform" ? " · словоформа" : match.match_type === "synonym" ? " · синоним" : ""}
+                  </div>
+                  <p>{highlightDocumentSnippet(match.snippet, match.matched_term)}</p>
+                </article>
+              ))}
+            </section>
+          )}
           <TenderAIAnalysis tenderId={tender.id} documents={documents} />
           {renderOrderedBlocks(tender, documents, protocols, isFz44, changes)}
         </div>

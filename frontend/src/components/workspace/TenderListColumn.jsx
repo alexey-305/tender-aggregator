@@ -12,6 +12,7 @@ export default function TenderListColumn({
   refreshToken,
   savedByTenderId,
   statusColors,
+  onDocumentMatchesChange,
 }) {
   const [data, setData] = useState({ items: [], total: 0 });
   const [loading, setLoading] = useState(true);
@@ -31,6 +32,7 @@ export default function TenderListColumn({
 
   useEffect(() => {
     setSelectedIds([]);
+    onDocumentMatchesChange?.({});
     setShowCompare(false);
     setShowExport(false);
   }, [activeKey]);
@@ -53,7 +55,10 @@ export default function TenderListColumn({
 
     request
       .then((res) => {
-        if (!cancelled) setData(res);
+        if (!cancelled) {
+          setData(res);
+          onDocumentMatchesChange?.(res.document_matches || {});
+        }
       })
       .catch((err) => {
         if (err instanceof ApiError && err.status === 401) return;
@@ -154,7 +159,7 @@ export default function TenderListColumn({
                     <span className="workspace-list__document-match-title">
                       Совпадение: {match.file_name}{match.page_number ? ` · стр. ${match.page_number}` : ""}
                     </span>
-                    <span className="workspace-list__document-match-snippet">{match.snippet}</span>
+                    <span className="workspace-list__document-match-snippet">{highlightSnippet(match.snippet, match.matched_term)}</span>
                   </div>
                 ))}
                 <div className="workspace-list__card-customer">{tender.customer?.name || "—"}</div>
@@ -205,6 +210,19 @@ export default function TenderListColumn({
 }
 
 
+
+function highlightSnippet(snippet, matchedTerm) {
+  if (!snippet || !matchedTerm) return snippet;
+  const index = snippet.toLocaleLowerCase("ru-RU").indexOf(matchedTerm.toLocaleLowerCase("ru-RU"));
+  if (index < 0) return snippet;
+  return (
+    <>
+      {snippet.slice(0, index)}
+      <mark>{snippet.slice(index, index + matchedTerm.length)}</mark>
+      {snippet.slice(index + matchedTerm.length)}
+    </>
+  );
+}
 
 const COMPARE_FIELDS = [
   ["Предмет закупки", (t) => t.subject || t.title],
