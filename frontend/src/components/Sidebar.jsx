@@ -13,6 +13,7 @@ const NAV_ITEMS = [
   { to: "/search-templates", label: "Сохранённые ключи", icon: "🔑", expandable: true },
   { to: "/favorites", label: "Избранное", icon: "⭐" },
   { to: "/nmck", label: "Калькулятор НМЦК", icon: "🧮" },
+  { to: "/analytics", label: "Аналитика", icon: "📊" },
 ];
 
 export default function Sidebar() {

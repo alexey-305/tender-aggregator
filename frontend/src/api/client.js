@@ -138,6 +138,7 @@ export const api = {
   listSources: () => request("/sources"),
   syncSource: (code) => request(`/sources/${code}/sync`, { method: "POST" }),
 
+  getAnalytics: () => request("/analytics/overview"),
   calculateNmck: (payload) =>
     request("/nmck/calculate", { method: "POST", body: JSON.stringify(payload) }),
 };

@@ -1,0 +1,123 @@
+"""Account-scoped procurement analytics for the user's workboard."""
+
+from __future__ import annotations
+
+import uuid
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import case, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_db
+from app.deps import get_current_account_id
+from app.models import (
+    Organization,
+    ParticipantResult,
+    SavedTender,
+    Tender,
+    TenderParticipant,
+    WorkboardStatus,
+)
+
+router = APIRouter(prefix="/api/analytics", tags=["analytics"])
+
+
+@router.get("/overview")
+async def analytics_overview(
+    db: AsyncSession = Depends(get_db),
+    account_id: uuid.UUID = Depends(get_current_account_id),
+):
+    scope = (
+        select(SavedTender.tender_id)
+        .where(SavedTender.account_id == account_id, SavedTender.is_hidden.is_(False))
+        .scalar_subquery()
+    )
+    totals = await db.execute(
+        select(
+            func.count(Tender.id),
+            func.coalesce(func.sum(Tender.nmck), 0),
+            func.coalesce(func.sum(Tender.final_price), 0),
+        ).where(Tender.id.in_(scope))
+    )
+    tender_count, nmck_total, final_price_total = totals.one()
+
+    won_count = await db.scalar(
+        select(func.count(SavedTender.id)).where(
+            SavedTender.account_id == account_id,
+            SavedTender.is_hidden.is_(False),
+            SavedTender.status == WorkboardStatus.WON,
+        )
+    )
+
+    status_rows = await db.execute(
+        select(SavedTender.status, func.count(SavedTender.id))
+        .where(SavedTender.account_id == account_id, SavedTender.is_hidden.is_(False))
+        .group_by(SavedTender.status)
+        .order_by(func.count(SavedTender.id).desc())
+    )
+
+    customer_rows = await db.execute(
+        select(
+            Organization.name,
+            Organization.inn,
+            func.count(Tender.id).label("tenders_count"),
+            func.coalesce(func.sum(Tender.nmck), 0).label("nmck_total"),
+        )
+        .join(Tender, Tender.customer_id == Organization.id)
+        .join(SavedTender, SavedTender.tender_id == Tender.id)
+        .where(SavedTender.account_id == account_id, SavedTender.is_hidden.is_(False))
+        .group_by(Organization.id, Organization.name, Organization.inn)
+        .order_by(func.count(Tender.id).desc(), func.sum(Tender.nmck).desc())
+        .limit(10)
+    )
+
+    competitor_rows = await db.execute(
+        select(
+            Organization.name,
+            Organization.inn,
+            func.count(TenderParticipant.id).label("participations"),
+            func.sum(case((TenderParticipant.result == ParticipantResult.WON, 1), else_=0)).label("wins"),
+            func.sum(case((TenderParticipant.result == ParticipantResult.LOST, 1), else_=0)).label("losses"),
+            func.avg(TenderParticipant.bid_price).label("average_bid"),
+        )
+        .join(TenderParticipant, TenderParticipant.organization_id == Organization.id)
+        .join(Tender, Tender.id == TenderParticipant.tender_id)
+        .join(SavedTender, SavedTender.tender_id == Tender.id)
+        .where(SavedTender.account_id == account_id, SavedTender.is_hidden.is_(False))
+        .group_by(Organization.id, Organization.name, Organization.inn)
+        .order_by(func.count(TenderParticipant.id).desc())
+        .limit(10)
+    )
+
+    return {
+        "overview": {
+            "tenders_count": int(tender_count or 0),
+            "nmck_total": float(nmck_total or 0),
+            "final_price_total": float(final_price_total or 0),
+            "marked_won_count": int(won_count or 0),
+        },
+        "status_breakdown": [
+            {"status": status.value, "count": int(count)} for status, count in status_rows.all()
+        ],
+        "top_customers": [
+            {
+                "name": name,
+                "inn": inn,
+                "tenders_count": int(count),
+                "nmck_total": float(total or 0),
+            }
+            for name, inn, count, total in customer_rows.all()
+        ],
+        "competitors": [
+            {
+                "name": name,
+                "inn": inn,
+                "participations": int(participations or 0),
+                "wins": int(wins or 0),
+                "losses": int(losses or 0),
+                "average_bid": float(average_bid) if average_bid is not None else None,
+            }
+            for name, inn, participations, wins, losses, average_bid in competitor_rows.all()
+        ],
+        "scope": "Только закупки, добавленные в «Мои тендеры» текущего аккаунта",
+    }
