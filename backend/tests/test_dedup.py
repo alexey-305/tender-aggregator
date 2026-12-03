@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import select
 
 from app.connectors.base import RawTenderCard
-from app.models import ChangeKind, ElectronicPlatform, Tender, TenderChange, TenderDocument, TenderLaw, TenderLot, TenderOrigin, TenderVersion
+from app.models import Account, AccountMember, AccountRole, ChangeKind, ElectronicPlatform, Notification, Tender, TenderChange, TenderDocument, TenderFavorite, TenderLaw, TenderLot, TenderOrigin, TenderVersion, User
 from app.services.dedup import upsert_tender_from_card
 
 REGISTRY_NUMBER = "TEST-0000000000000001"
@@ -298,3 +298,41 @@ async def test_lots_from_card_are_synced_and_deduplicated_by_lot_number(db_sessi
         )
     ).scalars().all()
     assert len(lot_changes) == 2
+
+
+@pytest.mark.asyncio
+async def test_favorite_watchers_receive_notifications_when_tender_changes(db_session):
+    account = Account(name=f"Watch account {uuid.uuid4().hex[:8]}")
+    user = User(
+        email=f"watch-{uuid.uuid4().hex[:8]}@example.com",
+        hashed_password="not-used-in-this-test",
+    )
+    db_session.add_all([account, user])
+    await db_session.flush()
+    db_session.add(AccountMember(account_id=account.id, user_id=user.id, role=AccountRole.MEMBER))
+
+    defaults_v1 = {"title": "Старая закупка", "subject": "Поставка оборудования", "law": TenderLaw.FZ_44}
+    first = await upsert_tender_from_card(
+        db_session, source_code="eis", card=_card("watch-ext-1", "A"), defaults=defaults_v1
+    )
+    db_session.add(TenderFavorite(account_id=account.id, tender_id=first.tender.id))
+    await db_session.flush()
+
+    defaults_v2 = {**defaults_v1, "title": "Обновлённая закупка"}
+    await upsert_tender_from_card(
+        db_session, source_code="eis", card=_card("watch-ext-1", "A"), defaults=defaults_v2
+    )
+    await db_session.flush()
+
+    notifications = (
+        await db_session.execute(
+            select(Notification).where(
+                Notification.account_id == account.id,
+                Notification.user_id == user.id,
+                Notification.related_tender_id == first.tender.id,
+            )
+        )
+    ).scalars().all()
+    assert len(notifications) == 1
+    assert notifications[0].title == "Обновление закупки в наблюдении"
+    assert "название закупки" in notifications[0].body

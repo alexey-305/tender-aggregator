@@ -33,8 +33,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.connectors.base import RawTenderCard
 from app.models import (
+    AccountMember,
     ChangeKind,
     ElectronicPlatform,
+    Notification,
+    NotificationChannel,
     Organization,
     OrganizationRole,
     Tender,
@@ -45,7 +48,76 @@ from app.models import (
     TenderProtocol,
     TenderSource,
     TenderVersion,
+    TenderFavorite,
 )
+
+_WATCH_FIELD_LABELS = {
+    "title": "название закупки",
+    "subject": "предмет закупки",
+    "nmck": "НМЦК",
+    "region": "регион заказчика",
+    "delivery_region": "регион поставки",
+    "delivery_address": "место поставки",
+    "submission_end_date": "срок подачи заявок",
+    "procedure_date": "дата процедуры",
+    "results_date": "дата подведения итогов",
+    "status": "статус закупки",
+    "final_price": "цена контракта",
+    "participants_count": "количество участников",
+    "participant_requirements": "требования к участникам",
+    "advantages": "преимущества",
+    "payment_terms": "условия оплаты",
+    "advance_percent": "аванс",
+    "bid_security_amount": "обеспечение заявки",
+    "contract_security_amount": "обеспечение контракта",
+    "bid_security_required": "наличие обеспечения заявки",
+    "contract_security_required": "наличие обеспечения контракта",
+    "independent_guarantee_required": "независимая гарантия",
+    "bid_security_form": "форма обеспечения заявки",
+    "contract_security_form": "форма обеспечения контракта",
+    "bid_security_percent": "процент обеспечения заявки",
+    "contract_security_percent": "процент обеспечения контракта",
+    "document": "документация",
+    "lot_added": "позиции закупки",
+    "protocol": "итоговый протокол",
+}
+
+
+async def _notify_favorite_watchers(
+    session: AsyncSession, *, tender_id: uuid.UUID, changed_items: list[str]
+) -> int:
+    """Создаёт account-scoped уведомления для всех участников, наблюдающих за закупкой."""
+    labels = list(dict.fromkeys(item for item in changed_items if item))
+    if not labels:
+        return 0
+    account_ids = set(
+        (
+            await session.execute(
+                select(TenderFavorite.account_id).where(TenderFavorite.tender_id == tender_id)
+            )
+        ).scalars().all()
+    )
+    if not account_ids:
+        return 0
+    members = (
+        await session.execute(select(AccountMember).where(AccountMember.account_id.in_(account_ids)))
+    ).scalars().all()
+    if not members:
+        return 0
+    body = "Изменились сведения: " + ", ".join(labels) + "."
+    for member in members:
+        session.add(
+            Notification(
+                account_id=member.account_id,
+                user_id=member.user_id,
+                channel=NotificationChannel.INTERNAL,
+                title="Обновление закупки в наблюдении",
+                body=body,
+                related_tender_id=tender_id,
+            )
+        )
+    return len(members)
+
 
 TRACKED_FIELDS = (
     "title", "subject", "nmck", "region", "submission_end_date", "status",
@@ -201,6 +273,8 @@ async def upsert_tender_from_card(
         after = _snapshot(tender)
         changed_fields = [f for f in TRACKED_FIELDS if before.get(f) != after.get(f)]
 
+    watch_changes = [_WATCH_FIELD_LABELS.get(field, field) for field in changed_fields]
+
     if origin is None:
         is_first_origin = (
             await session.execute(select(TenderOrigin).where(TenderOrigin.tender_id == tender.id))
@@ -241,16 +315,21 @@ async def upsert_tender_from_card(
             )
 
     if card.documents:
-        await _sync_documents(session, tender_id=tender.id, documents=card.documents)
+        added_documents = await _sync_documents(session, tender_id=tender.id, documents=card.documents)
+        watch_changes.extend(f"добавлен документ: {name}" for name in added_documents)
 
     if card.lots:
-        await _sync_lots(session, tender_id=tender.id, lots=card.lots)
+        added_lots = await _sync_lots(session, tender_id=tender.id, lots=card.lots)
+        watch_changes.extend(f"добавлена позиция: {name}" for name in added_lots)
+
+    if not created and watch_changes:
+        await _notify_favorite_watchers(session, tender_id=tender.id, changed_items=watch_changes)
 
     await session.flush()
     return UpsertResult(tender=tender, created=created, changed_fields=changed_fields)
 
 
-async def _sync_documents(session: AsyncSession, *, tender_id: uuid.UUID, documents: list[dict]) -> None:
+async def _sync_documents(session: AsyncSession, *, tender_id: uuid.UUID, documents: list[dict]) -> list[str]:
     """
     Создаёт TenderDocument по каждому вложению из card.documents (сейчас
     реально заполняет только коннектор ЕИС — attachmentsInfo из извещения,
@@ -272,6 +351,7 @@ async def _sync_documents(session: AsyncSession, *, tender_id: uuid.UUID, docume
             )
         ).all()
     }
+    added_names: list[str] = []
     for doc in documents:
         if doc["url"] in existing_urls:
             continue
@@ -290,9 +370,11 @@ async def _sync_documents(session: AsyncSession, *, tender_id: uuid.UUID, docume
             new_value=doc["file_name"],
         ))
         existing_urls.add(doc["url"])
+        added_names.append(doc["file_name"])
+    return added_names
 
 
-async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[dict]) -> None:
+async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[dict]) -> list[str]:
     """
     Создаёт TenderLot по каждой позиции закупки из card.lots (сейчас реально
     заполняет только коннектор ЕИС — purchaseObjectsInfo/
@@ -314,6 +396,7 @@ async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[
             await session.execute(select(TenderLot.lot_number).where(TenderLot.tender_id == tender_id))
         ).all()
     }
+    added_lots: list[str] = []
     for lot in lots:
         if lot["lot_number"] in existing_numbers:
             continue
@@ -336,6 +419,8 @@ async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[
             new_value=f"{lot['lot_number']}: {lot['subject']}",
         ))
         existing_numbers.add(lot["lot_number"])
+        added_lots.append(f"{lot['lot_number']}: {lot['subject']}")
+    return added_lots
 
 
 async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None:
@@ -360,6 +445,7 @@ async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None
         return None
 
     changed = False
+    watch_changes: list[str] = []
     if protocol.get("final_price") is not None and tender.final_price != protocol["final_price"]:
         old_value = str(tender.final_price) if tender.final_price is not None else None
         tender.final_price = protocol["final_price"]
@@ -367,6 +453,7 @@ async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None
             tender_id=tender.id, kind=ChangeKind.FIELD_UPDATED,
             field_name="final_price", old_value=old_value, new_value=str(protocol["final_price"]),
         ))
+        watch_changes.append(_WATCH_FIELD_LABELS["final_price"])
         changed = True
     if (
         protocol.get("participants_count") is not None
@@ -379,6 +466,7 @@ async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None
             field_name="participants_count", old_value=old_value,
             new_value=str(protocol["participants_count"]),
         ))
+        watch_changes.append(_WATCH_FIELD_LABELS["participants_count"])
         changed = True
 
     if changed:
@@ -428,6 +516,7 @@ async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None
         protocol_row.applications = new_applications
 
     if protocol_changed:
+        watch_changes.append(_WATCH_FIELD_LABELS["protocol"])
         session.add(TenderChange(
             tender_id=tender.id,
             kind=ChangeKind.FIELD_UPDATED,
@@ -435,6 +524,9 @@ async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None
             old_value=old_protocol_value,
             new_value=protocol.get("protocol_number") or (protocol_date.isoformat() if protocol_date else "Протокол"),
         ))
+
+    if watch_changes:
+        await _notify_favorite_watchers(session, tender_id=tender.id, changed_items=watch_changes)
 
     await session.flush()
     return tender
