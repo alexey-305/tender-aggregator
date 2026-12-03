@@ -503,3 +503,32 @@ async def test_payment_delay_day_range_excludes_unknown_values(db_session):
     assert str(fast.id) in ids
     assert str(slow.id) not in ids
     assert str(unknown.id) not in ids
+
+
+
+@pytest.mark.asyncio
+async def test_national_regime_none_filter_requires_explicit_known_absence(db_session):
+    explicit_none = await _make_tender(
+        db_session,
+        registry_number="TEST-KEYS-NATIONAL-NONE",
+        national_regime=[],
+        national_regime_known=True,
+    )
+    unknown = await _make_tender(
+        db_session,
+        registry_number="TEST-KEYS-NATIONAL-UNKNOWN",
+        national_regime=None,
+        national_regime_known=None,
+    )
+    prohibition = await _make_tender(
+        db_session,
+        registry_number="TEST-KEYS-NATIONAL-BAN",
+        national_regime=["prohibition"],
+        national_regime_known=True,
+    )
+    await db_session.commit()
+
+    ids = await _run(db_session, {"national_regime_none": True})
+    assert str(explicit_none.id) in ids
+    assert str(unknown.id) not in ids
+    assert str(prohibition.id) not in ids

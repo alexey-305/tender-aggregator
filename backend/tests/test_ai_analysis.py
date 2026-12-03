@@ -88,6 +88,7 @@ def _valid_report_json(document_id: uuid.UUID) -> str:
             ],
             "security": [],
             "financial_conditions": [],
+            "national_regime": [],
         },
         ensure_ascii=False,
     )
@@ -289,6 +290,7 @@ async def test_ai_financial_conditions_update_only_source_verified_fields(db_ses
                 "quote": "в форме независимой гарантии",
             },
         ],
+        "national_regime": [],
     }
     report = await generate_ai_report(
         db_session,
@@ -322,6 +324,7 @@ async def test_ai_report_rejects_quote_not_present_in_source_document(db_session
         "key_dates": [],
         "security": [],
         "financial_conditions": [],
+        "national_regime": [],
     }
     with pytest.raises(AIAnalysisError, match="Цитата"):
         await generate_ai_report(
@@ -356,3 +359,30 @@ async def test_ai_report_derives_and_validates_source_page_number(db_session):
             account_id=account.id,
             client=StubAIClient(json.dumps(payload, ensure_ascii=False)),
         )
+
+
+
+@pytest.mark.asyncio
+async def test_ai_report_marks_explicit_absence_of_national_regime(db_session):
+    tender, document, account = await _make_tender_with_document(
+        db_session,
+        text="В извещении прямо указано: меры национального режима не установлены.",
+    )
+    payload = json.loads(_valid_report_json(document.id))
+    payload["national_regime"] = [{
+        "type": "none",
+        "text": "Меры национального режима не установлены",
+        "legal_basis": None,
+        "source_document_id": str(document.id),
+        "quote": "меры национального режима не установлены",
+    }]
+    report = await generate_ai_report(
+        db_session,
+        tender_id=tender.id,
+        account_id=account.id,
+        client=StubAIClient(json.dumps(payload, ensure_ascii=False)),
+    )
+    await db_session.refresh(tender)
+    assert report.structured_result["national_regime"][0]["type"] == "none"
+    assert tender.national_regime_known is True
+    assert tender.national_regime == []

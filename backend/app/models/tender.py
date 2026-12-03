@@ -121,6 +121,8 @@ class Tender(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     advance_percent: Mapped[float | None] = mapped_column(Numeric(7, 3), nullable=True)
     sme_only: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     national_regime: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    national_regime_known: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    national_regime_basis: Mapped[str | None] = mapped_column(Text, nullable=True)
     delivery_region: Mapped[str | None] = mapped_column(String(255), nullable=True)
     payment_terms: Mapped[str | None] = mapped_column(Text, nullable=True)
     payment_after_delivery_days: Mapped[int | None] = mapped_column(Integer, nullable=True)

@@ -264,6 +264,8 @@ class TenderOut(TenderBase):
     advance_percent: float | None = None
     sme_only: bool | None = None
     national_regime: list[str] | None = None
+    national_regime_known: bool | None = None
+    national_regime_basis: str | None = None
     payment_terms: str | None = None
     payment_after_delivery_days: int | None = None
     # Прямая ссылка на страницу ЭТОЙ закупки в ЕИС (commonInfo/href) —

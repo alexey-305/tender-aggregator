@@ -68,6 +68,9 @@ _WATCH_FIELD_LABELS = {
     "participant_requirements": "требования к участникам",
     "advantages": "преимущества",
     "payment_terms": "условия оплаты",
+    "national_regime": "национальный режим",
+    "national_regime_known": "определённость сведений о национальном режиме",
+    "national_regime_basis": "нормативное основание национального режима",
     "payment_after_delivery_days": "срок оплаты после поставки",
     "advance_percent": "аванс",
     "bid_security_amount": "обеспечение заявки",
@@ -130,7 +133,8 @@ TRACKED_FIELDS = (
     "bid_security_form", "contract_security_form",
     "bid_security_percent", "contract_security_percent",
     "submission_end_date_has_time", "procedure_date_has_time", "results_date_has_time",
-    "advance_percent", "sme_only", "national_regime", "payment_terms",
+    "advance_percent", "sme_only", "national_regime", "national_regime_known",
+    "national_regime_basis", "payment_terms",
     "payment_after_delivery_days", "source_url",
 )
 

@@ -128,7 +128,12 @@ def build_profile_relevance(tenders: Iterable, filters: dict, document_matches: 
         if filters.get("national_regime"):
             required = set(str(value) for value in _as_list(filters["national_regime"]))
             actual = set(str(value) for value in _as_list(tender.national_regime))
-            confirm(bool(required & actual), "Национальный режим совпадает")
+            confirm(tender.national_regime_known is True and bool(required & actual), "Национальный режим совпадает")
+        if filters.get("national_regime_none"):
+            confirm(
+                tender.national_regime_known is True and not tender.national_regime,
+                "Национальные меры прямо не установлены" if tender.national_regime_known is True else "Наличие национальных мер не определено",
+            )
 
         if filters.get("payment_after_delivery_days_min") is not None or filters.get("payment_after_delivery_days_max") is not None:
             days = tender.payment_after_delivery_days

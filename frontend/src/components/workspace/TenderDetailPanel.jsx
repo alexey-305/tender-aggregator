@@ -588,6 +588,8 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
     advantages: isFz44 && tender.advantages && (
       <div className="detail-section" key="advantages">
         <SectionTitle>Преимущества и льготы</SectionTitle>
+        <Row label="Национальный режим" value={tender.national_regime_known == null ? "Не определено" : (tender.national_regime || []).length ? tender.national_regime.join(", ") : "Не установлен"} />
+        <Row label="Основание" value={tender.national_regime_basis} />
         <p className="detail-text">{tender.advantages}</p>
       </div>
     ),

@@ -61,6 +61,7 @@ const EMPTY_FORM = {
   delivery_address_contains: "",
   security_form_contains: "",
   national_regime: [],
+  national_regime_none: false,
   procurement_categories: [],
 };
 
@@ -109,6 +110,7 @@ function buildFilters(form) {
   if (form.submission_deadline_from) filters.submission_deadline_from = form.submission_deadline_from;
   if (form.submission_deadline_to) filters.submission_deadline_to = form.submission_deadline_to;
   if (form.national_regime.length) filters.national_regime = form.national_regime;
+  if (form.national_regime_none) filters.national_regime_none = true;
   if (form.procurement_categories.length) filters.procurement_categories = form.procurement_categories;
   if (form.law) filters.law = form.law;
   if (form.region.trim()) filters.region = form.region.trim();
@@ -149,6 +151,7 @@ function describeFilters(filters) {
   if (filters.delivery_address_contains) parts.push(`место поставки: ${filters.delivery_address_contains}`);
   if (filters.security_form_contains) parts.push(`форма обеспечения: ${filters.security_form_contains}`);
   if (filters.national_regime?.length) parts.push(`национальный режим: ${filters.national_regime.join(", ")}`);
+  if (filters.national_regime_none) parts.push("без национальных ограничений");
   if (filters.procurement_categories?.length) parts.push(`категория: ${filters.procurement_categories.map((x) => ({ goods: "товар", work: "работа", service: "услуга" }[x] || x)).join(", ")}`);
   if (filters.submission_deadline_days != null) parts.push(`срок подачи: ${filters.submission_deadline_days} дн.`);
   if (filters.independent_guarantee) parts.push(`независимая гарантия: ${filters.independent_guarantee}`);
@@ -277,6 +280,7 @@ export default function SearchTemplatesPage() {
       delivery_address_contains: filters.delivery_address_contains || "",
       security_form_contains: filters.security_form_contains || "",
       national_regime: filters.national_regime || [],
+      national_regime_none: Boolean(filters.national_regime_none),
       procurement_categories: filters.procurement_categories || [],
       status: filters.status || "",
       min_nmck: filters.min_nmck ?? "",
@@ -496,6 +500,7 @@ export default function SearchTemplatesPage() {
                 checked={form.national_regime.includes(value)}
                 onChange={(e) => setForm((prev) => ({
                   ...prev,
+                  national_regime_none: false,
                   national_regime: e.target.checked
                     ? [...prev.national_regime, value]
                     : prev.national_regime.filter((item) => item !== value),
@@ -504,6 +509,18 @@ export default function SearchTemplatesPage() {
               {label}
             </label>
           ))}
+          <label className="saved-key-form__checkbox">
+            <input
+              type="checkbox"
+              checked={form.national_regime_none}
+              onChange={(e) => setForm((prev) => ({
+                ...prev,
+                national_regime_none: e.target.checked,
+                national_regime: e.target.checked ? [] : prev.national_regime,
+              }))}
+            />
+            Без национальных ограничений (только если это подтверждено)
+          </label>
         </div>
         <label className="saved-key-form__checkbox">
           <input type="checkbox" checked={form.active_only} onChange={set("active_only")} />

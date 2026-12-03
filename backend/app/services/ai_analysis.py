@@ -79,6 +79,14 @@ REPORT_SYSTEM_PROMPT = """\
      "source_document_id": "<uuid документа>",
      "page_number": 2,
      "quote": "дословная цитата"}
+  ],
+  "national_regime": [
+    {"type": "prohibition | restriction | preference | exception | none",
+     "text": "установленная мера или явное отсутствие мер",
+     "legal_basis": "нормативное основание, если оно прямо указано",
+     "source_document_id": "<uuid документа>",
+     "page_number": 2,
+     "quote": "дословная цитата"}
   ]
 }
 
@@ -205,12 +213,12 @@ def _parse_report_json(raw_text: str, known_documents: dict[uuid.UUID, str]) -> 
     if not isinstance(data, dict):
         raise AIAnalysisError(f"Ожидался JSON-объект, получено: {type(data).__name__}")
 
-    required_keys = {"summary", "requirements", "risks", "key_dates", "security", "financial_conditions"}
+    required_keys = {"summary", "requirements", "risks", "key_dates", "security", "financial_conditions", "national_regime"}
     missing = required_keys - data.keys()
     if missing:
         raise AIAnalysisError(f"В ответе модели отсутствуют обязательные поля: {sorted(missing)}")
 
-    for category in ("requirements", "risks", "key_dates", "security", "financial_conditions"):
+    for category in ("requirements", "risks", "key_dates", "security", "financial_conditions", "national_regime"):
         items = data[category]
         if not isinstance(items, list):
             raise AIAnalysisError(f"Поле '{category}' должно быть списком, получено: {type(items).__name__}")
@@ -249,6 +257,12 @@ def _parse_report_json(raw_text: str, known_documents: dict[uuid.UUID, str]) -> 
                     f"page_number={page_number} не соответствует странице цитаты (ожидалось {expected_page})"
                 )
             item["page_number"] = expected_page
+
+            if category == "national_regime":
+                if item.get("type") not in {"prohibition", "restriction", "preference", "exception", "none"}:
+                    raise AIAnalysisError(f"Неизвестный тип national_regime: {item.get('type')!r}")
+                if item.get("legal_basis") is not None and not isinstance(item.get("legal_basis"), str):
+                    raise AIAnalysisError("legal_basis должен быть строкой или null")
 
             if category == "financial_conditions":
                 allowed_types = {"advance", "bid_security", "contract_security", "independent_guarantee", "payment_terms"}
@@ -345,6 +359,21 @@ async def generate_ai_report(
             financial_fields["payment_terms"] = item["text"]
             if item.get("days_after_delivery") is not None:
                 financial_fields["payment_after_delivery_days"] = int(item["days_after_delivery"])
+
+    national_items = structured_result.get("national_regime", [])
+    if national_items:
+        regime_types = {item["type"] for item in national_items}
+        if "none" in regime_types and len(regime_types) > 1:
+            raise AIAnalysisError("Модель одновременно указала отсутствие национальных мер и наличие конкретных мер")
+        financial_fields["national_regime"] = [] if "none" in regime_types else sorted(regime_types)
+        financial_fields["national_regime_known"] = True
+        legal_bases = list(dict.fromkeys(
+            item["legal_basis"].strip()
+            for item in national_items
+            if isinstance(item.get("legal_basis"), str) and item["legal_basis"].strip()
+        ))
+        if legal_bases:
+            financial_fields["national_regime_basis"] = "; ".join(legal_bases)
 
     if financial_fields:
         from app.models import ChangeKind, TenderChange
