@@ -13,6 +13,7 @@ export default function TenderListColumn({
   savedByTenderId,
   statusColors,
   onDocumentMatchesChange,
+  onProfileRelevanceChange,
 }) {
   const [data, setData] = useState({ items: [], total: 0 });
   const [loading, setLoading] = useState(true);
@@ -33,6 +34,7 @@ export default function TenderListColumn({
   useEffect(() => {
     setSelectedIds([]);
     onDocumentMatchesChange?.({});
+    onProfileRelevanceChange?.({});
     setShowCompare(false);
     setShowExport(false);
   }, [activeKey]);
@@ -58,6 +60,7 @@ export default function TenderListColumn({
         if (!cancelled) {
           setData(res);
           onDocumentMatchesChange?.(res.document_matches || {});
+          onProfileRelevanceChange?.(res.relevance || {});
         }
       })
       .catch((err) => {

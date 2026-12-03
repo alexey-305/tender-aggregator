@@ -36,15 +36,22 @@ def _as_terms(filters: dict) -> list[str]:
     return list(dict.fromkeys(str(value).strip() for value in values if str(value).strip()))
 
 
-def build_profile_relevance(tenders: Iterable, filters: dict, document_matches: dict) -> dict[str, dict]:
-    """Score only evidence visible in indexed tender fields and extracted documents.
+def _as_list(value) -> list:
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
 
-    All hard filters have already been applied by find_template_tenders. This
-    score ranks the strength of the textual evidence; it never rescues a tender
-    that failed a mandatory filter.
+
+def build_profile_relevance(tenders: Iterable, filters: dict, document_matches: dict) -> dict[str, dict]:
+    """Explain textual evidence and confirm configured structured conditions.
+
+    Hard filters have already been applied by find_template_tenders. This score
+    does not rescue a tender that failed a mandatory condition.
     """
-    terms = _as_terms(filters or {})
+    filters = filters or {}
+    terms = _as_terms(filters)
     output: dict[str, dict] = {}
+
     for tender in tenders:
         title = " ".join((tender.title or "", tender.subject or "")).casefold()
         description = (tender.description or "").casefold()
@@ -52,6 +59,8 @@ def build_profile_relevance(tenders: Iterable, filters: dict, document_matches: 
         doc_terms = [str(item.get("matched_term") or "").casefold() for item in docs]
         scores: list[int] = []
         reasons: list[str] = []
+        structural_count = 0
+
         for term in terms:
             needle = term.casefold()
             if _matches_words(title, needle):
@@ -64,14 +73,106 @@ def build_profile_relevance(tenders: Iterable, filters: dict, document_matches: 
                 scores.append(75)
                 reasons.append(f"«{term}» — приложенная документация")
             else:
-                # OpenSearch может найти русскую словоформу, синоним или
-                # fuzzy-совпадение, не совпадающее с исходной строкой буквально.
                 scores.append(60)
                 reasons.append(f"«{term}» — полнотекстовое совпадение (словоформа/синоним)")
+
+        def confirm(condition: bool, label: str) -> None:
+            nonlocal structural_count
+            if condition:
+                structural_count += 1
+                scores.append(100)
+                reasons.append(label)
+
+        laws = _as_list(filters.get("laws") or ([filters["law"]] if filters.get("law") else []))
+        if laws:
+            confirm(tender.law in laws, f"Закон: {tender.law}")
+
+        procedure_types = _as_list(filters.get("procedure_types") or ([filters["procedure_type"]] if filters.get("procedure_type") else []))
+        if procedure_types:
+            confirm(tender.procedure_type in procedure_types, f"Способ закупки: {tender.procedure_type}")
+
+        regions = _as_list(filters.get("regions") or ([filters["region"]] if filters.get("region") else []))
+        if regions:
+            confirm((tender.region or "") in regions, f"Регион заказчика: {tender.region}")
+
+        delivery_regions = _as_list(filters.get("delivery_regions"))
+        if delivery_regions:
+            confirm((tender.delivery_region or "") in delivery_regions, f"Регион поставки: {tender.delivery_region}")
+
+        okpd2_codes = [str(value) for value in _as_list(filters.get("okpd2_codes"))]
+        if okpd2_codes:
+            code = str(tender.okpd2 or "")
+            confirm(any(code.startswith(prefix) for prefix in okpd2_codes), f"ОКПД2: {code}")
+
+        if filters.get("min_nmck") is not None or filters.get("max_nmck") is not None:
+            nmck = float(tender.nmck) if tender.nmck is not None else None
+            lower_ok = filters.get("min_nmck") is None or (nmck is not None and nmck >= float(filters["min_nmck"]))
+            upper_ok = filters.get("max_nmck") is None or (nmck is not None and nmck <= float(filters["max_nmck"]))
+            confirm(lower_ok and upper_ok, f"НМЦК: {nmck:,.2f}" if nmck is not None else "НМЦК не определена")
+
+        if filters.get("advance_percent_min") is not None:
+            advance = float(tender.advance_percent) if tender.advance_percent is not None else None
+            confirm(advance is not None and advance >= float(filters["advance_percent_min"]), f"Аванс: {advance}%" if advance is not None else "Аванс не определён")
+
+        if filters.get("bid_security_percent_min") is not None:
+            percent = float(tender.bid_security_percent) if tender.bid_security_percent is not None else None
+            confirm(percent is not None and percent >= float(filters["bid_security_percent_min"]), f"Обеспечение заявки: {percent}%" if percent is not None else "Процент обеспечения заявки не определён")
+
+        if filters.get("contract_security_percent_min") is not None:
+            percent = float(tender.contract_security_percent) if tender.contract_security_percent is not None else None
+            confirm(percent is not None and percent >= float(filters["contract_security_percent_min"]), f"Обеспечение контракта: {percent}%" if percent is not None else "Процент обеспечения контракта не определён")
+
+        if filters.get("sme_only") is not None:
+            confirm(tender.sme_only is bool(filters["sme_only"]), "Ограничение по СМП совпадает")
+
+        if filters.get("national_regime"):
+            required = set(str(value) for value in _as_list(filters["national_regime"]))
+            actual = set(str(value) for value in _as_list(tender.national_regime))
+            confirm(bool(required & actual), "Национальный режим совпадает")
+
+        for key, field, label in (
+            ("payment_terms_contains", "payment_terms", "Условия оплаты"),
+            ("participant_requirements_contains", "participant_requirements", "Требования к участникам"),
+            ("delivery_address_contains", "delivery_address", "Место поставки"),
+        ):
+            needle = filters.get(key)
+            if needle:
+                value = str(getattr(tender, field, None) or "").casefold()
+                confirm(str(needle).casefold() in value, f"{label}: найдено совпадение")
+
+        for key, field, label in (
+            ("bid_security_required", "bid_security_required", "Обеспечение заявки"),
+            ("contract_security_required", "contract_security_required", "Обеспечение контракта"),
+            ("independent_guarantee_required", "independent_guarantee_required", "Независимая гарантия"),
+        ):
+            if filters.get(key) is not None:
+                confirm(getattr(tender, field) is not None, f"{label}: данные есть" if getattr(tender, field) is not None else f"{label}: не определено")
+
+        unknown_fields = []
+        for field, label in (
+            ("bid_security_amount", "Сумма обеспечения заявки"),
+            ("contract_security_amount", "Сумма обеспечения контракта"),
+            ("advance_percent", "Размер аванса"),
+            ("payment_terms", "Условия оплаты"),
+            ("participant_requirements", "Требования к участникам"),
+            ("delivery_address", "Место поставки"),
+            ("national_regime", "Национальный режим"),
+        ):
+            value = getattr(tender, field, None)
+            if value is None or value == "" or value == []:
+                unknown_fields.append(label)
+
         score = round(sum(scores) / len(scores)) if scores else 100
+        if terms and structural_count:
+            basis = "textual_and_structured_evidence"
+        elif terms:
+            basis = "textual_evidence"
+        else:
+            basis = "structured_filters"
         output[str(tender.id)] = {
             "score": score,
             "reasons": list(dict.fromkeys(reasons)) or ["Все заданные структурированные фильтры выполнены"],
-            "basis": "textual_evidence" if terms else "structured_filters",
+            "unknown_fields": unknown_fields,
+            "basis": basis,
         }
     return output

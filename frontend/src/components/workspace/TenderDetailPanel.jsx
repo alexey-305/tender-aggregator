@@ -71,7 +71,7 @@ function contractSigningInfo(tender, protocols) {
       "запрос предложений",
     ].includes(tender.procedure_type);
     if (!competitive) {
-      return "Для неконкурентной закупки срок определяется положением о закупке заказчика и условиями извещения; универсальная дата не рассчитывается.";
+      return "Для неконкурентного или нераспознанного способа закупки срок определяется положением о закупке заказчика и условиями извещения; универсальная дата не рассчитывается.";
     }
     const deadline = new Date(protocol.published_at);
     deadline.setUTCDate(deadline.getUTCDate() + 20);
@@ -141,6 +141,7 @@ function formatProcedureDateTime(value, hasTime) {
 export default function TenderDetailPanel({
   tenderId,
   documentMatches = [],
+  relevance = null,
   savedTender,
   enabledQuickStatuses,
   statusColors,
@@ -383,6 +384,20 @@ export default function TenderDetailPanel({
                   <p>{highlightDocumentSnippet(match.snippet, match.matched_term)}</p>
                 </article>
               ))}
+            </section>
+          )}
+          {relevance && (
+            <section className="detail-section detail-profile-relevance">
+              <SectionTitle>Соответствие поисковому профилю: {relevance.score}%</SectionTitle>
+              {relevance.reasons?.length > 0 && (
+                <ul>{relevance.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul>
+              )}
+              {relevance.unknown_fields?.length > 0 && (
+                <p className="detail-profile-relevance__unknown">
+                  Не определено в структурированных данных: {relevance.unknown_fields.join(", ")}.
+                  Проверьте соответствующие разделы документации.
+                </p>
+              )}
             </section>
           )}
           <TenderAIAnalysis tenderId={tender.id} documents={documents} />
