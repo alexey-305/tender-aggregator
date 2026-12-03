@@ -96,6 +96,16 @@ def _valid_report_json(document_id: uuid.UUID) -> str:
 @pytest.mark.asyncio
 async def test_generate_ai_report_happy_path(db_session):
     tender, document, account = await _make_tender_with_document(db_session)
+    historical = TenderDocument(
+        tender_id=tender.id,
+        file_name="tz-old.docx",
+        file_url="http://example.invalid/tz-old.docx",
+        extracted_text="СТАРАЯ ВЕРСИЯ: отменённое требование и устаревшие условия.",
+        is_current=False,
+        is_indexed=True,
+    )
+    db_session.add(historical)
+    await db_session.flush()
     stub = StubAIClient(_valid_report_json(document.id))
 
     report = await generate_ai_report(db_session, tender_id=tender.id, account_id=account.id, client=stub)
@@ -109,6 +119,8 @@ async def test_generate_ai_report_happy_path(db_session):
     # Документ реально передан модели в контексте промпта (по id и тексту).
     assert str(document.id) in stub.calls[0]["messages"][0]["content"]
     assert "Срок поставки" in stub.calls[0]["messages"][0]["content"]
+    assert str(historical.id) not in stub.calls[0]["messages"][0]["content"]
+    assert "СТАРАЯ ВЕРСИЯ" not in stub.calls[0]["messages"][0]["content"]
 
 
 @pytest.mark.asyncio

@@ -285,7 +285,10 @@ async def generate_ai_report(
     if tender is None:
         raise ValueError(f"Закупка {tender_id} не найдена")
 
-    documents = [doc for doc in tender.documents if doc.extracted_text]
+    # Анализируем только актуальные редакции. Исторические версии остаются
+    # доступны в истории документов, но не должны смешиваться с действующей
+    # документацией и создавать противоречивые выводы.
+    documents = [doc for doc in tender.documents if doc.is_current and doc.extracted_text]
     if not documents:
         raise AIAnalysisError(
             "Нет ни одного документа с извлечённым текстом для этой закупки — "
