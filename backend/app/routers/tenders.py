@@ -14,7 +14,7 @@ from openpyxl.styles import Font
 from app.database import get_db
 from app.deps import get_optional_current_account_id
 from app.models import ChangeKind, Organization, ProcedureType, Tender, TenderChange, TenderDocument, TenderFavorite, TenderLaw, TenderProtocol, TenderStatus
-from app.schemas import TenderChangeOut, TenderDocumentOut, TenderListResponse, TenderOut, TenderProtocolOut, TenderUpdate
+from app.schemas import TenderChangeOut, TenderListResponse, TenderOut, TenderProtocolOut, TenderUpdate
 from app.services.search_index import IndexUnavailableError, search_tenders
 from app.services.document_matches import build_document_matches
 
@@ -414,7 +414,7 @@ async def update_tender(
     return TenderOut.model_validate(tender).model_copy(update={"is_favorite": is_favorite})
 
 
-@router.get("/{tender_id}/documents", response_model=list[TenderDocumentOut])
+@router.get("/{tender_id}/documents", response_model=list[dict])
 async def list_tender_documents(tender_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     """
     Вложения закупки (п.7 ТЗ). file_url/document_type реально заполняются
