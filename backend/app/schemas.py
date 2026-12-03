@@ -286,6 +286,16 @@ class TenderProtocolOut(BaseModel):
     applications: list[dict] = []
 
 
+class DocumentMatchOut(BaseModel):
+    document_id: uuid.UUID
+    file_name: str
+    file_url: str
+    matched_term: str
+    match_type: Literal["literal", "synonym", "wordform"]
+    page_number: int | None = None
+    snippet: str
+
+
 class TenderListResponse(BaseModel):
     items: list[TenderOut]
     total: int
@@ -298,6 +308,9 @@ class TenderListResponse(BaseModel):
     # документа, а не в названии/предмете закупки — ILIKE-откат по Postgres
     # честно не умеет в подсветку, поэтому для него словарь всегда пуст.
     document_snippets: dict[str, str] = {}
+    # Ключ — id закупки; внутри — точный документ, найденное выражение,
+    # номер страницы PDF (если он извлечён) и контекст совпадения.
+    document_matches: dict[str, list[DocumentMatchOut]] = {}
 
 
 class SavedTenderCreate(BaseModel):

@@ -57,6 +57,7 @@ def test_extract_text_pdf_with_text_layer():
     assert text is not None
     assert "NMCK" in text
     assert "Saratov" in text
+    assert "[PAGE:1]" in text
 
 
 def test_extract_text_scanned_pdf_falls_back_to_ocr():
@@ -70,6 +71,7 @@ def test_extract_text_scanned_pdf_falls_back_to_ocr():
     assert text is not None
     # OCR кириллицы не идеален посимвольно, но ключевое слово должно распознаться
     assert "задание" in text.lower() or "техническое" in text.lower()
+    assert "[PAGE:1]" in text
 
 
 def test_extract_text_png_ocr():
@@ -138,3 +140,19 @@ def test_extract_text_unsupported_format_returns_none():
 def test_extract_text_corrupt_pdf_raises_document_text_error():
     with pytest.raises(DocumentTextError):
         extract_text(b"this is not a real pdf", "broken.pdf")
+
+
+
+def test_extract_text_pdf_preserves_page_numbers():
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 700, "First page with enough words to exceed the minimum threshold.")
+    c.showPage()
+    c.drawString(72, 700, "Second page contains another sufficiently long line.")
+    c.save()
+
+    text = extract_text(buf.getvalue(), "two-pages.pdf")
+
+    assert text is not None
+    assert "[PAGE:1]" in text
+    assert "[PAGE:2]" in text

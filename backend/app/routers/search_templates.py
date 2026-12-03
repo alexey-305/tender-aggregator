@@ -17,6 +17,7 @@ from app.deps import get_current_account_id
 from app.models import SearchTemplate, Tender
 from app.schemas import SearchTemplateCreate, SearchTemplateOut, SearchTemplateUpdate, TenderListResponse
 from app.services.search_monitoring import find_template_tenders
+from app.services.document_matches import build_document_matches, profile_search_terms
 
 router = APIRouter(prefix="/api/search-templates", tags=["search-templates"])
 
@@ -89,8 +90,15 @@ async def run_search_template(
         by_id = {t.id: t for t in loaded}
         page_items = [by_id[tender_id] for tender_id in ids if tender_id in by_id]
 
+    terms = profile_search_terms(template.filters or {})
+    document_matches = await build_document_matches(db, ids, terms)
     return TenderListResponse(
-        items=page_items, total=total, page=page, page_size=page_size, search_engine="profile"
+        items=page_items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        search_engine="profile",
+        document_matches=document_matches,
     )
 
 

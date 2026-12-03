@@ -106,6 +106,14 @@ export default function TenderListColumn({
                   {tender.is_favorite && <span title="Избранное">⭐</span>}
                 </div>
                 <div className="workspace-list__card-subject">{tender.subject}</div>
+                {(data.document_matches?.[tender.id] || []).slice(0, 2).map((match) => (
+                  <div className="workspace-list__document-match" key={match.document_id}>
+                    <span className="workspace-list__document-match-title">
+                      Совпадение: {match.file_name}{match.page_number ? ` · стр. ${match.page_number}` : ""}
+                    </span>
+                    <span className="workspace-list__document-match-snippet">{match.snippet}</span>
+                  </div>
+                ))}
                 <div className="workspace-list__card-customer">{tender.customer?.name || "—"}</div>
                 <div className="workspace-list__card-bottom">
                   <span className="workspace-list__card-money">

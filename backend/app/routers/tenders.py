@@ -11,6 +11,7 @@ from app.database import get_db
 from app.models import Organization, ProcedureType, Tender, TenderDocument, TenderLaw, TenderProtocol, TenderStatus
 from app.schemas import TenderDocumentOut, TenderListResponse, TenderOut, TenderProtocolOut, TenderUpdate
 from app.services.search_index import IndexUnavailableError, search_tenders
+from app.services.document_matches import build_document_matches
 
 DOCUMENT_PREVIEW_LEN = 500
 
@@ -182,6 +183,8 @@ async def list_tenders(
         result = await db.execute(stmt)
         items = result.scalars().all()
 
+    document_matches = await build_document_matches(db, [item.id for item in items], [q] if q else [])
+
     return TenderListResponse(
         items=items,
         total=total,
@@ -189,6 +192,7 @@ async def list_tenders(
         page_size=page_size,
         search_engine=search_engine,
         document_snippets=document_snippets,
+        document_matches=document_matches,
     )
 
 

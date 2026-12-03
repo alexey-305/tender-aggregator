@@ -64,6 +64,17 @@ def extract_text(content: bytes, file_name: str) -> str | None:
     return None
 
 
+def _pdf_pages_to_text(pages_text: list[str]) -> str | None:
+    # Preserve the physical page boundary so search evidence can point to
+    # the exact PDF page instead of returning an unlocated text fragment.
+    parts = [
+        f"[PAGE:{number}]\n{text.strip()}"
+        for number, text in enumerate(pages_text, start=1)
+        if text and text.strip()
+    ]
+    return "\n\n".join(parts) or None
+
+
 def _extract_pdf(content: bytes) -> str | None:
     try:
         with pdfplumber.open(io.BytesIO(content)) as pdf:
@@ -76,7 +87,7 @@ def _extract_pdf(content: bytes) -> str | None:
 
     avg_len = sum(len(t) for t in pages_text) / len(pages_text)
     if avg_len >= MIN_TEXT_LEN_FOR_TEXT_LAYER:
-        return "\n\n".join(pages_text).strip() or None
+        return _pdf_pages_to_text(pages_text)
 
     # текстового слоя почти нет — похоже на скан, прогоняем через OCR
     logger.info("document_text: PDF похож на скан (ср. %.0f симв/стр.) — OCR", avg_len)
@@ -85,7 +96,7 @@ def _extract_pdf(content: bytes) -> str | None:
     except Exception as exc:
         raise DocumentTextError(f"не удалось рендерить PDF в изображения для OCR: {exc}") from exc
     ocr_pages = [_ocr_image(img) or "" for img in images]
-    return "\n\n".join(ocr_pages).strip() or None
+    return _pdf_pages_to_text(ocr_pages)
 
 
 def _extract_docx(content: bytes) -> str | None:
