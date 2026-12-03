@@ -46,13 +46,6 @@ Stage = str  # "applications" | "auction" | "contract"
 def compute_stage(saved: SavedTender) -> Stage:
     if saved.status in TERMINAL_STATUSES:
         return "contract"
-
-    if saved.status != WorkboardStatus.SUBMITTED:
-        # Статус явно говорит "ещё готовлю заявку" — дедлайн не переопределяет
-        # ручной выбор пользователя.
-        return "applications"
-
     if saved.status == WorkboardStatus.SUBMITTED:
         return "auction"
-
     return "applications"
