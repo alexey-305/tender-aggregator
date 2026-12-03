@@ -402,15 +402,15 @@ def test_guess_procedure_type_from_real_purchase_code_names():
 def test_parse_223_notification_xml_unknown_status_code_falls_back_honestly(caplog):
     """
     Статус 'P' подтверждён реальным образцом -> PUBLISHED. Любой другой код
-    сохраняется как UNKNOWN, но с
-    явным предупреждением в лог, а не молча — таблица кодов статусов 223-ФЗ
-    неизвестна целиком, это осознанный компромисс, а не допущение.
+    сохраняется как UNKNOWN с явным предупреждением в лог: таблица кодов
+    статусов 223-ФЗ неизвестна целиком, поэтому неизвестный код нельзя
+    автоматически считать опубликованным.
     """
     modified = _SAMPLE_NOTICE_223_XML.replace("<ns2:status>P</ns2:status>", "<ns2:status>X</ns2:status>")
     with caplog.at_level("WARNING"):
         card = _parse_223_notification_xml(modified.encode("utf-8"))
 
-    assert card.data["status"] == TenderStatus.PUBLISHED
+    assert card.data["status"] == TenderStatus.UNKNOWN
     assert any("неизвестный код статуса" in rec.message for rec in caplog.records)
 
 
