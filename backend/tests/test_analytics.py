@@ -16,6 +16,7 @@ from app.models import (
     Tender,
     TenderLaw,
     TenderParticipant,
+    TenderLot,
     TenderStatus,
     WorkboardStatus,
 )
@@ -114,6 +115,13 @@ async def test_customer_analytics_reports_activity_reduction_and_winners(db_sess
     )
     db_session.add_all([tender, failed])
     await db_session.flush()
+    db_session.add(TenderLot(
+        tender_id=tender.id,
+        lot_number="1",
+        subject="Поставка насосов промышленного назначения",
+        procurement_category="goods",
+        okpd2="28.13.14.110",
+    ))
     db_session.add(TenderParticipant(
         tender_id=tender.id,
         organization_id=winner.id,
@@ -139,7 +147,9 @@ async def test_customer_analytics_reports_activity_reduction_and_winners(db_sess
         assert payload["top_winners"][0]["name"] == "Winner LLC"
         assert payload["top_winners"][0]["wins"] == 1
         assert [row["year"] for row in payload["history_by_year"]] == [2024, 2025]
-        assert payload["top_procurements"] == []
+        assert payload["top_procurements"][0]["subject"] == "Поставка насосов промышленного назначения"
+        assert payload["top_procurements"][0]["okpd2"] == "28.13.14.110"
+        assert payload["top_procurements"][0]["tenders_count"] == 1
     finally:
         app.dependency_overrides.clear()
 
