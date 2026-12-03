@@ -305,7 +305,13 @@ async def find_template_tenders(session: AsyncSession, filters: dict) -> list[Te
             or_(
                 Tender.title.ilike("%" + term + "%"),
                 Tender.subject.ilike("%" + term + "%"),
-                Tender.description.ilike("%" + term + "%"),
+                func.coalesce(Tender.description, "").ilike("%" + term + "%"),
+                func.coalesce(Tender.participant_requirements, "").ilike("%" + term + "%"),
+                func.coalesce(Tender.advantages, "").ilike("%" + term + "%"),
+                func.coalesce(Tender.delivery_address, "").ilike("%" + term + "%"),
+                func.coalesce(Tender.payment_terms, "").ilike("%" + term + "%"),
+                func.coalesce(Tender.bid_security_form, "").ilike("%" + term + "%"),
+                func.coalesce(Tender.contract_security_form, "").ilike("%" + term + "%"),
             )
             for term in terms
         ]
@@ -319,6 +325,12 @@ async def find_template_tenders(session: AsyncSession, filters: dict) -> list[Te
             Tender.title.ilike("%" + str(term) + "%"),
             Tender.subject.ilike("%" + str(term) + "%"),
             func.coalesce(Tender.description, "").ilike("%" + str(term) + "%"),
+            func.coalesce(Tender.participant_requirements, "").ilike("%" + str(term) + "%"),
+            func.coalesce(Tender.advantages, "").ilike("%" + str(term) + "%"),
+            func.coalesce(Tender.delivery_address, "").ilike("%" + str(term) + "%"),
+            func.coalesce(Tender.payment_terms, "").ilike("%" + str(term) + "%"),
+            func.coalesce(Tender.bid_security_form, "").ilike("%" + str(term) + "%"),
+            func.coalesce(Tender.contract_security_form, "").ilike("%" + str(term) + "%"),
         ))
     return list((await session.execute(stmt)).scalars().unique().all())
 
