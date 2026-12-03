@@ -272,7 +272,7 @@ def test_parse_223_notification_xml_keeps_raw_dates_json_serializable():
     card = _parse_223_notification_xml(_SAMPLE_NOTICE_223_XML.encode("utf-8"))
 
     assert card.data["submission_end_date_raw"] == "2026-12-02T08:00:00"
-    assert card.data["procedure_date_raw"] == "2026-12-02T23:59:59"
+    assert card.data["results_date_raw"] == "2026-12-02T23:59:59"
     assert card.data["publish_date_raw"] == "2026-11-30T07:21:27"
     assert isinstance(card.data["status"], str)
     assert isinstance(card.data["procedure_type"], str)
@@ -295,9 +295,10 @@ def test_extract_tender_defaults_parses_real_dates_with_time():
     submission_end = defaults["submission_end_date"]
     assert submission_end.isoformat() == "2026-12-02T08:00:00"
 
-    procedure_date = defaults["procedure_date"]
-    assert procedure_date.isoformat() == "2026-12-02T23:59:59"
-    assert defaults["procedure_date_has_time"] is True
+    assert defaults["procedure_date"] is None
+    results_date = defaults["results_date"]
+    assert results_date.isoformat() == "2026-12-02T23:59:59"
+    assert defaults["results_date_has_time"] is True
 
     assert defaults["publish_date"].isoformat() == "2026-11-30"
 

@@ -264,27 +264,18 @@ export default function TenderDetailPanel({
               </div>
             </div>
 
-            {/* Правки пользователя, п.5: "Площадка" — кликабельная ссылка на
-               страницу ИМЕННО этой закупки (tender.source_url — commonInfo/
-               href источника), а не на домашнюю страницу площадки
-               (platform.url, см. ElectronicPlatformOut) — текст ссылки при
-               этом остаётся названием площадки, а не её хоумпейджем. */}
             <div className="detail-key-fact">
               <div className="detail-key-fact__label">Площадка</div>
-              <div className="detail-key-fact__value">
-                {tender.platform?.name ? (
-                  tender.source_url ? (
-                    <a href={tender.source_url} target="_blank" rel="noreferrer">
-                      {tender.platform.name}
-                    </a>
-                  ) : (
-                    tender.platform.name
-                  )
-                ) : (
-                  "—"
-                )}
-              </div>
+              <div className="detail-key-fact__value">{tender.platform?.name || "—"}</div>
             </div>
+            {tender.source_url && (
+              <div className="detail-key-fact">
+                <div className="detail-key-fact__label">Ссылка на извещение</div>
+                <div className="detail-key-fact__value">
+                  <a href={tender.source_url} target="_blank" rel="noreferrer">Открыть извещение</a>
+                </div>
+              </div>
+            )}
           </div>
 
           <TenderAIAnalysis tenderId={tender.id} documents={documents} />

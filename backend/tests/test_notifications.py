@@ -367,3 +367,18 @@ async def test_notification_api_is_scoped_to_account_and_user(db_session):
         assert marked.json()["is_read"] is True
     finally:
         app.dependency_overrides.clear()
+
+
+
+@pytest.mark.asyncio
+async def test_submitted_without_procedure_date_does_not_create_auction_reminder(db_session):
+    account = Account(name="Тест без даты аукциона")
+    db_session.add(account)
+    await db_session.flush()
+    tender = _tender(procedure_date=None)
+    db_session.add(tender)
+    await db_session.flush()
+    db_session.add(SavedTender(account_id=account.id, tender_id=tender.id, status=WorkboardStatus.SUBMITTED))
+    await db_session.flush()
+
+    assert await collect_reminders_for_account(db_session, account.id) == []

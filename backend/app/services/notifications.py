@@ -147,7 +147,9 @@ async def collect_reminders_for_account(session: AsyncSession, account_id) -> li
         elif saved.status == WorkboardStatus.SUBMITTED:
             deadline = tender.procedure_date
             has_time = tender.procedure_date_has_time
-            if deadline is None or _deadline_is_upcoming(deadline, has_time, now):
+            # Без даты самой процедуры нельзя честно создать напоминание об
+            # аукционе: дата подведения итогов (results_date) не заменяет её.
+            if deadline is not None and _deadline_is_upcoming(deadline, has_time, now):
                 items.append(ReminderItem(kind="auction", saved_tender_id=saved.id, tender=tender, deadline=deadline, deadline_has_time=has_time))
         elif saved.status == WorkboardStatus.WON:
             final_protocol = next((p for p in (tender.protocols or []) if p.protocol_type == "final"), None)

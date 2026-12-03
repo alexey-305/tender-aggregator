@@ -246,7 +246,10 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
     # приём, что и в eis.py (там card.data хранит *_raw строки, а не объекты).
     publish_date_raw = _text(_child(data, "publicationDateTime"))
     submission_end_date_raw = _text(_child(data, "submissionCloseDateTime"))
-    procedure_date_raw = _text(_child(data, "placingProcedure", "summingupDateTime"))
+    # summingupDateTime — дата подведения итогов, а не дата торгов.
+    # Отдельная дата процедуры в этом XML-фрагменте не передана.
+    results_date_raw = _text(_child(data, "placingProcedure", "summingupDateTime"))
+    procedure_date_raw = None
 
     platform_elem = _child(data, "electronicPlaceInfo")
     platform_name = _text(_child(platform_elem, "name")) if platform_elem is not None else None
@@ -371,6 +374,7 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
         "submission_end_date_raw": submission_end_date_raw,
         "submission_start_date_raw": submission_start_date_raw,
         "procedure_date_raw": procedure_date_raw,
+        "results_date_raw": results_date_raw,
         "region": region,
         "delivery_address": region_delivery,
         "delivery_region": delivery_region,
@@ -541,6 +545,7 @@ class Eis223Connector(BaseConnector):
         submission_end_date, submission_end_date_has_time = _parse_date_with_time_flag(data.get("submission_end_date_raw"))
         submission_start_date = _parse_dt(data.get("submission_start_date_raw"))
         procedure_date, procedure_date_has_time = _parse_date_with_time_flag(data.get("procedure_date_raw"))
+        results_date, results_date_has_time = _parse_date_with_time_flag(data.get("results_date_raw"))
 
         procedure_type = (
             ProcedureType(data.get("procedure_type")) if data.get("procedure_type") else ProcedureType.OTHER
@@ -560,10 +565,9 @@ class Eis223Connector(BaseConnector):
             "submission_end_date": submission_end_date,
             "submission_end_date_has_time": submission_end_date_has_time,
             "procedure_date": procedure_date,
-            # Время показываем только если XML действительно содержит
-            # компонент времени. Некоторые извещения 223-ФЗ отдают xs:date,
-            # поэтому нельзя считать любой непустой результат datetime-временем.
             "procedure_date_has_time": procedure_date_has_time,
+            "results_date": results_date,
+            "results_date_has_time": results_date_has_time,
             "region": data.get("region"),
             "delivery_address": data.get("delivery_address"),
             "delivery_region": data.get("delivery_region"),
