@@ -8,6 +8,7 @@
 """
 
 from datetime import datetime, timezone
+import uuid
 
 import pytest
 from sqlalchemy import select
