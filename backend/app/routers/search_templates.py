@@ -18,6 +18,7 @@ from app.models import SearchTemplate, Tender
 from app.schemas import SearchTemplateCreate, SearchTemplateOut, SearchTemplateUpdate, TenderListResponse
 from app.services.search_monitoring import find_template_tenders
 from app.services.document_matches import build_document_matches, profile_search_terms
+from app.services.profile_relevance import build_profile_relevance
 
 router = APIRouter(prefix="/api/search-templates", tags=["search-templates"])
 
@@ -92,6 +93,7 @@ async def run_search_template(
 
     terms = profile_search_terms(template.filters or {})
     document_matches = await build_document_matches(db, ids, terms)
+    relevance = build_profile_relevance(page_items, template.filters or {}, document_matches)
     return TenderListResponse(
         items=page_items,
         total=total,
@@ -99,6 +101,7 @@ async def run_search_template(
         page_size=page_size,
         search_engine="profile",
         document_matches=document_matches,
+        relevance=relevance,
     )
 
 

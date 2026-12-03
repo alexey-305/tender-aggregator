@@ -14,7 +14,7 @@ export default function WorkspaceStageTabs({ savedTenders, enabledCodes }) {
   const countFor = (tab) => savedTenders.filter((i) => i.stage === tab.code).length;
 
   return (
-    <div className="workspace-stage-tabs">
+    <div className="workspace-stage-tabs" aria-label="Этапы закупок">
       {visibleTabs.map((tab) => (
         <button
           key={tab.code}

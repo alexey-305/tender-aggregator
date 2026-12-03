@@ -1190,17 +1190,13 @@ body {
   border-radius: 999px;
   padding: 6px 14px;
   font-size: 13px;
-  cursor: pointer;
+  cursor: default;
   color: var(--text);
-}
-
-.workspace-stage-tabs__item:hover {
-  border-color: var(--accent);
 }
 
 .workspace__grid {
   display: grid;
-  grid-template-columns: minmax(380px, 42%) minmax(0, 58%);
+  grid-template-columns: minmax(440px, 46%) minmax(0, 54%);
   flex: 1;
   min-height: 0;
 }
@@ -1213,7 +1209,7 @@ body {
 /* Средняя (теперь первая) колонка — список закупок по активному ключу */
 .workspace-list {
   border-right: 1px solid var(--border);
-  padding: 16px 12px;
+  padding: 14px 10px;
 }
 
 .workspace-list__header {
@@ -1280,10 +1276,19 @@ body {
 
 .workspace-list__card-top {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 10px;
   font-size: 11px;
   color: var(--text-muted);
-  margin-bottom: 4px;
+  margin-bottom: 6px;
+}
+.workspace-list__card-registry {
+  font-variant-numeric: tabular-nums;
+}
+.workspace-list__card-method {
+  margin-left: auto;
+  text-align: right;
 }
 
 .workspace-list__card-subject {
@@ -1319,7 +1324,7 @@ body {
 
 /* Правая колонка — карточка закупки */
 .workspace-detail {
-  padding: 20px 22px;
+  padding: 18px 12px 18px 18px;
 }
 
 /* Внутри карточки: основной контент + узкая правая "полка" (быстрые
@@ -1327,8 +1332,8 @@ body {
    своя структура блоков и честные заглушки вместо выдуманных цифр. */
 .detail-layout {
   display: grid;
-  grid-template-columns: 1fr 240px;
-  gap: 24px;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  gap: 14px;
   align-items: start;
 }
 
@@ -2182,4 +2187,15 @@ body {
   .customer-analytics__metrics {
     grid-template-columns: 1fr;
   }
+}
+
+
+.workspace-list__relevance {
+  margin: 0 0 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.workspace-list__relevance strong {
+  color: var(--accent);
+  font-weight: 700;
 }

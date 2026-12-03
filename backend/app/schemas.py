@@ -329,6 +329,8 @@ class TenderListResponse(BaseModel):
     # Ключ — id закупки; внутри — точный документ, найденное выражение,
     # номер страницы PDF (если он извлечён) и контекст совпадения.
     document_matches: dict[str, list[DocumentMatchOut]] = {}
+    # Оценка соответствия поисковому профилю по подтверждённым совпадениям.
+    relevance: dict[str, dict] = {}
 
 
 class SavedTenderCreate(BaseModel):

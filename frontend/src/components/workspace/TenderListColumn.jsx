@@ -139,9 +139,16 @@ export default function TenderListColumn({
                 >
                 <div className="workspace-list__card-top">
                   <span className="workspace-list__card-law">{tender.law}</span>
+                  <span className="workspace-list__card-registry">№ {tender.registry_number}</span>
+                  {tender.procedure_type && <span className="workspace-list__card-method">{tender.procedure_type}</span>}
                   {tender.is_favorite && <span title="Избранное">⭐</span>}
                 </div>
                 <div className="workspace-list__card-subject">{tender.subject}</div>
+                {data.relevance?.[tender.id] && (
+                  <div className="workspace-list__relevance" title={(data.relevance[tender.id].reasons || []).join(" · ")}>
+                    Соответствие профилю: <strong>{data.relevance[tender.id].score}%</strong>
+                  </div>
+                )}
                 {(data.document_matches?.[tender.id] || []).slice(0, 2).map((match) => (
                   <div className="workspace-list__document-match" key={match.document_id}>
                     <span className="workspace-list__document-match-title">
@@ -220,8 +227,6 @@ const COMPARE_FIELDS = [
   ["Сумма обеспечения контракта", (t) => t.contract_security_amount == null ? null : formatMoney(t.contract_security_amount, t.currency)],
   ["Обеспечение контракта, %", (t) => t.contract_security_percent == null ? null : `${t.contract_security_percent}%`],
   ["Аванс, %", (t) => t.advance_percent == null ? null : `${t.advance_percent}%`],
-  ["Обеспечение заявки, %", (t) => t.bid_security_percent == null ? null : `${t.bid_security_percent}%`],
-  ["Обеспечение контракта, %", (t) => t.contract_security_percent == null ? null : `${t.contract_security_percent}%`],
   ["Только для СМП", (t) => t.sme_only == null ? "Неизвестно" : t.sme_only ? "Да" : "Нет"],
   ["Национальный режим", (t) => (t.national_regime || []).join(", ")],
   ["ОКПД2", (t) => t.okpd2],
@@ -302,8 +307,6 @@ const EXPORT_FIELDS = [
   ["bid_security_form", "Форма обеспечения заявки"],
   ["contract_security_form", "Форма обеспечения контракта"],
   ["advance_percent", "Аванс, %"],
-  ["bid_security_percent", "Обеспечение заявки, %"],
-  ["contract_security_percent", "Обеспечение контракта, %"],
   ["sme_only", "Только для СМП"],
   ["national_regime", "Национальный режим"],
   ["okpd2", "ОКПД2"],

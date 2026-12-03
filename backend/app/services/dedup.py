@@ -127,7 +127,7 @@ TRACKED_FIELDS = (
     "contract_security_required", "independent_guarantee_required",
     "bid_security_form", "contract_security_form",
     "bid_security_percent", "contract_security_percent",
-    "bid_security_percent", "contract_security_percent",
+    "submission_end_date_has_time", "procedure_date_has_time", "results_date_has_time",
     "advance_percent", "sme_only", "national_regime", "payment_terms", "source_url",
 )
 

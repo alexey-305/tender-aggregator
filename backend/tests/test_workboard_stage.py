@@ -2,7 +2,7 @@
 Тесты на честное вычисление "этапа" карточки рабочей доски (раздел 11 ТЗ) —
 какую из трёх верхних вкладок (подача заявок/аукцион/подписание контракта)
 показывать. См. app/services/workboard.py — это чистая функция от уже
-существующих полей (WorkboardStatus + Tender.submission_end_date), не новый
+существующих полей (WorkboardStatus), не новый
 хранимый статус.
 """
 
@@ -40,7 +40,7 @@ def test_no_deadline_and_non_terminal_status_is_applications_stage():
     assert compute_stage(saved) == "applications"
 
 
-def test_submitted_moves_to_auction_before_deadline():
+def test_submitted_moves_to_auction_immediately_after_manual_status_change():
     future = datetime.now(timezone.utc) + timedelta(days=1)
     saved = SavedTender(status=WorkboardStatus.SUBMITTED, tender=_tender(submission_end_date=future))
     assert compute_stage(saved) == "auction"
