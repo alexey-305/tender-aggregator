@@ -46,6 +46,7 @@ def test_profile_relevance_includes_structured_filter_evidence():
         contract_security_percent=5,
         sme_only=True,
         national_regime=["запрет"],
+        national_regime_known=True,
         bid_security_required=True,
         contract_security_required=True,
         independent_guarantee_required=True,
