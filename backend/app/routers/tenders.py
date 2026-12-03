@@ -25,7 +25,7 @@ DOCUMENT_PREVIEW_LEN = 500
 # статус САМОЙ закупки (TenderStatus — жизненный цикл по данным источника),
 # а не WorkboardStatus (личный конвейер аккаунта в сохранённых закупках) —
 # их нельзя путать, см. комментарии в app/models/workspace.py.
-_CLOSED_STATUSES = (TenderStatus.COMPLETED, TenderStatus.CANCELLED, TenderStatus.FAILED)
+_CLOSED_STATUSES = (TenderStatus.COMPLETED, TenderStatus.CANCELLED, TenderStatus.FAILED, TenderStatus.UNKNOWN)
 
 logger = logging.getLogger("routers.tenders")
 

@@ -24,6 +24,7 @@ class TenderStatus(str, enum.Enum):
     COMPLETED = "completed"  # завершена
     CANCELLED = "cancelled"  # отменена
     FAILED = "failed"  # несостоявшаяся
+    UNKNOWN = "unknown"  # источник не сообщил распознаваемый статус
 
 
 class SourceType(str, enum.Enum):

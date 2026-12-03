@@ -458,3 +458,14 @@ def test_223_submission_start_date_preserves_date_only_flag():
     parsed, has_time = _parse_date_with_time_flag("2026-12-03")
     assert parsed is not None
     assert has_time is False
+
+
+
+def test_unknown_223_status_is_not_misclassified_as_published():
+    xml = _SAMPLE_NOTICE_223_XML.replace(
+        "<ns2:status>P</ns2:status>",
+        "<ns2:status>X</ns2:status>",
+    )
+    card = _parse_223_notification_xml(xml.encode("utf-8"))
+    defaults = Eis223Connector().extract_tender_defaults(card)
+    assert defaults["status"] == TenderStatus.UNKNOWN

@@ -9,6 +9,7 @@ const STATUSES = [
   { value: "completed", label: "Завершена" },
   { value: "cancelled", label: "Отменена" },
   { value: "failed", label: "Несостоявшаяся" },
+  { value: "unknown", label: "Статус не определён" },
 ];
 
 // Значения — реальные строки TenderStatus/ProcedureType enum на бэкенде

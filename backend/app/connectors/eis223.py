@@ -101,9 +101,9 @@ from app.services.eis_client import EisClient, EisClientError
 logger = logging.getLogger("connectors.eis223")
 
 # Подтверждён только код 'P' (реальный образец, 2026-12-01). Остальные
-# значения этого однобуквенного поля в документации/справочниках не
-# встречены — честно логируем и используем PUBLISHED по умолчанию, а не
-# изобретаем полную таблицу кодов.
+# значения этого однобуквенного поля пока не подтверждены XSD/справочником.
+# Не приписываем неизвестной закупке статус PUBLISHED: сохраняем UNKNOWN,
+# логируем исходный код и ждём подтверждённого mapping.
 _STATUS_MAP: dict[str, TenderStatus] = {
     "P": TenderStatus.PUBLISHED,
 }
@@ -241,7 +241,7 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
             registration_number,
             status_code,
         )
-    status = _STATUS_MAP.get(status_code or "", TenderStatus.PUBLISHED)
+    status = _STATUS_MAP.get(status_code or "", TenderStatus.UNKNOWN)
 
     # Сырые ISO-строки, НЕ разобранные date/datetime объекты — card.data
     # целиком уходит в TenderOrigin.raw_payload (JSON-колонка), а date/

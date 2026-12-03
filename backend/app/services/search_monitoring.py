@@ -49,7 +49,7 @@ MAX_NOTIFICATIONS_PER_RUN = 50
 # Та же "закрытая" семантика, что и в app/routers/tenders.py (active_only) —
 # продублировано здесь намеренно, а не импортировано из роутера, чтобы не
 # тянуть зависимость сервиса на HTTP-слой.
-_CLOSED_STATUSES = (TenderStatus.COMPLETED, TenderStatus.CANCELLED, TenderStatus.FAILED)
+_CLOSED_STATUSES = (TenderStatus.COMPLETED, TenderStatus.CANCELLED, TenderStatus.FAILED, TenderStatus.UNKNOWN)
 
 
 @dataclass
