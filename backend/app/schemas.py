@@ -164,6 +164,7 @@ class TenderDocumentOut(BaseModel):
     document_type: str | None = None
     uploaded_at: datetime
     is_indexed: bool
+    extracted_text_preview: str | None = None
     version_number: int = 1
     previous_version_id: uuid.UUID | None = None
     is_current: bool = True

@@ -437,26 +437,26 @@ async def list_tender_documents(tender_id: uuid.UUID, db: AsyncSession = Depends
         .all()
     )
     return [
-        TenderDocumentOut(
-            id=doc.id,
-            file_name=doc.file_name,
-            file_url=doc.file_url,
-            document_type=doc.document_type,
-            is_indexed=doc.is_indexed,
-            extracted_text_preview=(
+        {
+            "id": doc.id,
+            "file_name": doc.file_name,
+            "file_url": doc.file_url,
+            "document_type": doc.document_type,
+            "is_indexed": doc.is_indexed,
+            "extracted_text_preview": (
                 (doc.extracted_text[:DOCUMENT_PREVIEW_LEN] + "…")
                 if doc.extracted_text and len(doc.extracted_text) > DOCUMENT_PREVIEW_LEN
                 else doc.extracted_text
             ),
-            uploaded_at=doc.uploaded_at,
-            version_number=doc.version_number,
-            previous_version_id=doc.previous_version_id,
-            is_current=doc.is_current,
-            content_sha256=doc.content_sha256,
-            source_file_size=doc.source_file_size,
-            source_document_date=doc.source_document_date,
-            source_description=doc.source_description,
-        )
+            "uploaded_at": doc.uploaded_at,
+            "version_number": doc.version_number or 1,
+            "previous_version_id": doc.previous_version_id,
+            "is_current": doc.is_current,
+            "content_sha256": doc.content_sha256,
+            "source_file_size": doc.source_file_size,
+            "source_document_date": doc.source_document_date,
+            "source_description": doc.source_description,
+        }
         for doc in documents
     ]
 
