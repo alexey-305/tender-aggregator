@@ -160,6 +160,15 @@ def test_should_send_after_frequency_window_elapsed():
     assert should_send_digest_now(account, now_msk_0905) is True
 
 
+def test_daily_digest_uses_moscow_calendar_date_not_utc_date():
+    account = _account(notification_time="02:00", notification_frequency_days=1)
+    # Последнее письмо: 1 декабря, 02:00 МСК. Сейчас 2 декабря, 02:05 МСК,
+    # но по UTC дата всё ещё 1 декабря.
+    account.last_digest_sent_at = datetime(2026, 11, 30, 23, 0, tzinfo=timezone.utc)
+    now_msk_0205 = datetime(2026, 12, 1, 23, 5, tzinfo=timezone.utc)
+    assert should_send_digest_now(account, now_msk_0205) is True
+
+
 # --- collect_reminders_for_account (реальный Postgres) ---------------------
 
 
