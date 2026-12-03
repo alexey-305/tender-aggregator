@@ -9,6 +9,8 @@ const EXPORT_OPTIONS = [
   ["registry_number", "Номер закупки"],
   ["law", "Закон"],
   ["subject", "Предмет закупки"],
+  ["description", "Описание закупки"],
+  ["procurement_category", "Категория предмета"],
   ["customer_name", "Заказчик"],
   ["customer_inn", "ИНН заказчика"],
   ["region", "Регион заказчика"],
@@ -207,7 +209,7 @@ export default function TendersPage({ forceView, favoritesOnly = false }) {
       const next = new Set(previous);
       if (next.has(tender.id)) {
         next.delete(tender.id);
-      } else {
+      } else if (next.size < 4) {
         next.add(tender.id);
       }
       return next;
@@ -231,11 +233,10 @@ export default function TendersPage({ forceView, favoritesOnly = false }) {
 
       {compareIds.size > 0 && (
         <div className="compare-toolbar">
-          <span>Выбрано закупок: {compareIds.size}</span>
-          <button type="button" className="btn-primary" onClick={() => setShowCompare(true)} disabled={compareItems.length < 2 || compareItems.length > 4}>
-            Сравнить (2–4)
+          <span>Выбрано для сравнения: {compareIds.size} из 4</span>
+          <button type="button" className="btn-primary" onClick={() => setShowCompare(true)} disabled={compareItems.length < 2}>
+            Сравнить закупки
           </button>
-          {compareItems.length > 4 && <span className="page__hint">Для сравнения оставьте не более четырёх закупок. Экспортировать можно весь выбранный список.</span>}
           <button type="button" className="btn-secondary" onClick={() => { setCompareIds(new Set()); setShowCompare(false); }}>
             Очистить выбор
           </button>
@@ -264,7 +265,7 @@ export default function TendersPage({ forceView, favoritesOnly = false }) {
         {exportError && <span className="page__hint">{exportError}</span>}
       </div>
 
-      {showCompare && compareItems.length >= 2 && compareItems.length <= 4 && (
+      {showCompare && compareItems.length >= 2 && (
         <TenderCompareTable tenders={compareItems} onClose={() => setShowCompare(false)} />
       )}
 

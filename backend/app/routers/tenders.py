@@ -37,6 +37,8 @@ EXPORT_COLUMNS = {
     "registry_number": ("Номер закупки", lambda t: t.registry_number),
     "law": ("Закон", lambda t: t.law.value if t.law else None),
     "subject": ("Предмет закупки", lambda t: t.subject or t.title),
+    "description": ("Описание закупки", lambda t: t.description),
+    "procurement_category": ("Категория предмета", lambda t: {"goods": "Товар", "work": "Работа", "service": "Услуга"}.get(t.procurement_category, "Не определено")),
     "customer_name": ("Заказчик", lambda t: t.customer.name if t.customer else None),
     "customer_inn": ("ИНН заказчика", lambda t: t.customer.inn if t.customer else None),
     "region": ("Регион заказчика", lambda t: t.region),
