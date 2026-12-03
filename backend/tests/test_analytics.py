@@ -14,6 +14,7 @@ from app.models import (
     Tender,
     TenderLaw,
     TenderParticipant,
+    TenderStatus,
     WorkboardStatus,
 )
 
