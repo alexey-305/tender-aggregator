@@ -3,7 +3,7 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from pydantic import EmailStr
 
@@ -483,3 +483,9 @@ class AIChatMessageOut(BaseModel):
 
 class AIChatMessageCreate(BaseModel):
     content: str
+
+
+
+class TenderExportRequest(BaseModel):
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=10000)
+    columns: list[str] = Field(default_factory=list, max_length=40)

@@ -84,12 +84,14 @@ export const api = {
   listTenderProtocols: (id) => request(`/tenders/${id}/protocols`),
   listTenderChanges: (id) => request(`/tenders/${id}/changes`),
   downloadTenders: async (ids, columns) => {
-    const params = new URLSearchParams();
-    ids.forEach((id) => params.append("ids", id));
-    columns.forEach((column) => params.append("columns", column));
     const token = getToken();
-    const response = await fetch(`${BASE_URL}/tenders/export.xlsx?${params.toString()}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    const response = await fetch(`${BASE_URL}/tenders/export.xlsx`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ ids, columns }),
     });
     if (!response.ok) {
       let message = response.statusText;

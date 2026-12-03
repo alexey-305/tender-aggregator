@@ -5,6 +5,44 @@ import FilterBar from "../components/FilterBar.jsx";
 import TenderTable from "../components/TenderTable.jsx";
 import KanbanBoard from "../components/KanbanBoard.jsx";
 
+const EXPORT_OPTIONS = [
+  ["registry_number", "Номер закупки"],
+  ["law", "Закон"],
+  ["subject", "Предмет закупки"],
+  ["customer_name", "Заказчик"],
+  ["customer_inn", "ИНН заказчика"],
+  ["region", "Регион заказчика"],
+  ["delivery_region", "Регион поставки"],
+  ["delivery_address", "Место поставки"],
+  ["nmck", "НМЦК"],
+  ["currency", "Валюта"],
+  ["procedure_type", "Способ закупки"],
+  ["status", "Статус"],
+  ["submission_end_date", "Срок подачи"],
+  ["procedure_date", "Дата процедуры"],
+  ["results_date", "Дата итогов"],
+  ["platform", "Электронная площадка"],
+  ["source_url", "Ссылка на закупку"],
+  ["bid_security_amount", "Обеспечение заявки"],
+  ["contract_security_amount", "Обеспечение контракта"],
+  ["bid_security_percent", "Обеспечение заявки, %"],
+  ["contract_security_percent", "Обеспечение контракта, %"],
+  ["independent_guarantee_required", "Независимая гарантия"],
+  ["bid_security_form", "Форма обеспечения заявки"],
+  ["contract_security_form", "Форма обеспечения контракта"],
+  ["advance_percent", "Аванс, %"],
+  ["sme_only", "Только для СМП"],
+  ["national_regime", "Национальный режим"],
+  ["okpd2", "ОКПД2"],
+  ["participant_requirements", "Требования к участникам"],
+  ["advantages", "Преимущества"],
+  ["payment_terms", "Условия оплаты"],
+  ["winner", "Победитель"],
+  ["final_price", "Цена контракта"],
+  ["participants_count", "Количество участников"],
+  ["lots_count", "Количество лотов"],
+];
+
 export default function TendersPage({ forceView, favoritesOnly = false }) {
   const [filters, setFilters] = useState({});
   const [view, setView] = useState(forceView || "table");
@@ -15,6 +53,9 @@ export default function TendersPage({ forceView, favoritesOnly = false }) {
   const [workboardError, setWorkboardError] = useState(null);
   const [compareIds, setCompareIds] = useState(new Set());
   const [showCompare, setShowCompare] = useState(false);
+  const [exportColumns, setExportColumns] = useState(EXPORT_OPTIONS.map(([key]) => key));
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState(null);
 
   useEffect(() => {
     setCompareIds(new Set());
@@ -102,6 +143,65 @@ export default function TendersPage({ forceView, favoritesOnly = false }) {
   const items = favoritesOnly ? data.items.filter((t) => t.is_favorite) : data.items;
   const compareItems = items.filter((t) => compareIds.has(t.id));
 
+  const toggleExportColumn = (key) => {
+    setExportColumns((previous) => previous.includes(key)
+      ? previous.filter((item) => item !== key)
+      : [...previous, key]);
+  };
+
+  const exportIds = async (ids) => {
+    if (usingMock) {
+      setExportError("Экспорт недоступен в режиме тестовых данных");
+      return;
+    }
+    if (!ids.length) {
+      setExportError("Нет закупок для экспорта");
+      return;
+    }
+    if (ids.length > 10000) {
+      setExportError("За один экспорт можно выгрузить не более 10 000 закупок. Уточните фильтры поиска.");
+      return;
+    }
+    if (!exportColumns.length) {
+      setExportError("Выберите хотя бы один столбец для экспорта");
+      return;
+    }
+    setExporting(true);
+    setExportError(null);
+    try {
+      await api.downloadTenders(ids, exportColumns);
+    } catch (err) {
+      setExportError(err instanceof ApiError ? err.message : "Не удалось сформировать Excel-файл");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const exportAllResults = async () => {
+    if (usingMock) {
+      setExportError("Экспорт недоступен в режиме тестовых данных");
+      return;
+    }
+    setExporting(true);
+    setExportError(null);
+    try {
+      const exportFilters = favoritesOnly ? { ...filters, is_favorite: true } : filters;
+      const pageSize = 200;
+      const first = await api.listTenders({ ...exportFilters, page: 1, page_size: pageSize });
+      const ids = first.items.map((tender) => tender.id);
+      const pages = Math.ceil(first.total / pageSize);
+      for (let pageNumber = 2; pageNumber <= pages; pageNumber += 1) {
+        const response = await api.listTenders({ ...exportFilters, page: pageNumber, page_size: pageSize });
+        ids.push(...response.items.map((tender) => tender.id));
+      }
+      await exportIds([...new Set(ids)]);
+    } catch (err) {
+      setExportError(err instanceof ApiError ? err.message : "Не удалось получить все результаты поиска");
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const toggleCompare = (tender) => {
     setCompareIds((previous) => {
       const next = new Set(previous);
@@ -136,11 +236,32 @@ export default function TendersPage({ forceView, favoritesOnly = false }) {
             Сравнить закупки
           </button>
           <button type="button" className="btn-secondary" onClick={() => { setCompareIds(new Set()); setShowCompare(false); }}>
-            Очистить
+            Очистить выбор
+          </button>
+          <button type="button" className="btn-secondary" onClick={() => exportIds(compareItems.map((t) => t.id))} disabled={exporting || !compareItems.length}>
+            {exporting ? "Формируем…" : "Экспорт выбранных"}
           </button>
           {compareItems.length < compareIds.size && <span className="page__hint">Часть выбранных закупок больше не отображается в текущей выборке.</span>}
         </div>
       )}
+
+      <div className="export-toolbar">
+        <button type="button" className="btn-secondary" onClick={exportAllResults} disabled={exporting}>
+          {exporting ? "Формируем Excel…" : "Экспорт всех результатов"}
+        </button>
+        <details className="export-columns">
+          <summary>Столбцы Excel ({exportColumns.length})</summary>
+          <div className="export-columns__list">
+            {EXPORT_OPTIONS.map(([key, label]) => (
+              <label key={key}>
+                <input type="checkbox" checked={exportColumns.includes(key)} onChange={() => toggleExportColumn(key)} />
+                {label}
+              </label>
+            ))}
+          </div>
+        </details>
+        {exportError && <span className="page__hint">{exportError}</span>}
+      </div>
 
       {showCompare && compareItems.length >= 2 && (
         <TenderCompareTable tenders={compareItems} onClose={() => setShowCompare(false)} />
