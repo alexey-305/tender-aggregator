@@ -371,7 +371,7 @@ def test_parse_223_notification_xml_extracts_lots():
     assert lot["quantity"] == 5.0
     assert lot["unit"] == "Штука"
     assert card.data["sme_only"] is True
-    assert card.data["delivery_region"] == "Саратовская   обл"
+    assert card.data["delivery_region"] == "Саратовская обл"
     assert card.data["national_regime"] == ["restriction"]
 
 

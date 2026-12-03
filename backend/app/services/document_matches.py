@@ -76,7 +76,6 @@ async def build_document_matches(
     matches: dict[str, list[dict]] = defaultdict(list)
     for document in rows:
         text = document.extracted_text or ""
-        lowered = text.lower()
         for term in terms:
             found = None
             match_type = "literal"

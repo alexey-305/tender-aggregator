@@ -309,7 +309,7 @@ async def find_template_tenders(session: AsyncSession, filters: dict) -> list[Te
         stmt = stmt.where(~or_(
             Tender.title.ilike("%" + str(term) + "%"),
             Tender.subject.ilike("%" + str(term) + "%"),
-            Tender.description.ilike("%" + str(term) + "%"),
+            func.coalesce(Tender.description, "").ilike("%" + str(term) + "%"),
         ))
     return list((await session.execute(stmt)).scalars().unique().all())
 

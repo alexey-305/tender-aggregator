@@ -327,6 +327,21 @@ async def list_tenders(
     )
 
 
+@router.get("/{tender_id}/changes", response_model=list[TenderChangeOut])
+async def list_tender_changes(tender_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """История существенных изменений закупки (без технической записи о создании)."""
+    result = await db.execute(
+        select(TenderChange)
+        .where(
+            TenderChange.tender_id == tender_id,
+            TenderChange.kind != ChangeKind.CREATED,
+        )
+        .order_by(TenderChange.detected_at.desc())
+        .limit(100)
+    )
+    return result.scalars().all()
+
+
 @router.get("/{tender_id}", response_model=TenderOut)
 async def get_tender(
     tender_id: uuid.UUID,

@@ -33,7 +33,7 @@ jobs:
       - name: Install system dependencies for PDF/OCR tests
         run: |
           sudo apt-get update
-          sudo apt-get install -y tesseract-ocr poppler-utils
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-rus poppler-utils
       - name: Install backend dependencies
         run: pip install -r requirements.txt
         working-directory: backend
