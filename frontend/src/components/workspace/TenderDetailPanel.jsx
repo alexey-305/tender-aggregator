@@ -54,6 +54,36 @@ const SECTION_ICONS = {
   "Метки": "🏷️",
 };
 
+function contractSigningInfo(tender, protocols) {
+  const protocol = protocols.find((item) => item.protocol_type === "final" && item.published_at);
+  if (!protocol) return null;
+  if (tender.law === "44-ФЗ") {
+    const participantPeriod = tender.procedure_type === "запрос котировок"
+      ? "1 рабочий день"
+      : "5 рабочих дней";
+    return `По 44-ФЗ срок участника считается от даты размещения проекта контракта на ЭТП: ${participantPeriod}. Источник не передал дату размещения проекта, поэтому точная дата не рассчитывается.`;
+  }
+  if (tender.law === "223-ФЗ") {
+    const competitive = [
+      "электронный аукцион",
+      "открытый конкурс",
+      "запрос котировок",
+      "запрос предложений",
+    ].includes(tender.procedure_type);
+    if (!competitive) {
+      return "Для неконкурентной закупки срок определяется положением о закупке заказчика и условиями извещения; универсальная дата не рассчитывается.";
+    }
+    const deadline = new Date(protocol.published_at);
+    deadline.setUTCDate(deadline.getUTCDate() + 20);
+    const dateText = new Intl.DateTimeFormat("ru-RU", {
+      dateStyle: "long",
+      timeZone: "UTC",
+    }).format(deadline);
+    return `Обычный предельный срок — ${dateText} (20 календарных дней от итогового протокола, ч. 15 ст. 3.2 223-ФЗ). При одобрении органом управления или обжаловании применяется специальное правило.`;
+  }
+  return null;
+}
+
 function highlightDocumentSnippet(snippet, matchedTerm) {
   if (!snippet || !matchedTerm) return snippet;
   const index = snippet.toLocaleLowerCase("ru-RU").indexOf(matchedTerm.toLocaleLowerCase("ru-RU"));
@@ -605,9 +635,19 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
     ),
   };
 
+  const contractInfo = contractSigningInfo(tender, protocols);
+  if (contractInfo) {
+    blocks.contract_deadline = (
+      <div className="detail-section" key="contract_deadline">
+        <SectionTitle>Срок подписания контракта</SectionTitle>
+        <p className="detail-text">{contractInfo}</p>
+      </div>
+    );
+  }
+
   const order = isFz44
-    ? ["customer", "contacts", "lots", "schedule", "description", "requirements", "advantages", "results", "protocol", "history", "documents"]
-    : ["schedule", "customer", "contacts", "lots", "description", "requirements", "results", "protocol", "history", "documents"];
+    ? ["customer", "contacts", "lots", "schedule", "contract_deadline", "description", "requirements", "advantages", "results", "protocol", "history", "documents"]
+    : ["schedule", "contract_deadline", "customer", "contacts", "lots", "description", "requirements", "results", "protocol", "history", "documents"];
 
   return order.map((key) => blocks[key]).filter(Boolean);
 }

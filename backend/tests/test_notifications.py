@@ -382,3 +382,22 @@ async def test_submitted_without_procedure_date_does_not_create_auction_reminder
     await db_session.flush()
 
     assert await collect_reminders_for_account(db_session, account.id) == []
+
+
+
+def test_contract_digest_mentions_223_fz_deadline_basis():
+    from app.services.notifications import ReminderItem
+
+    tender = _tender(law=TenderLaw.FZ_223, procedure_type=ProcedureType.ELECTRONIC_AUCTION)
+    tender.id = uuid.uuid4()
+    item = ReminderItem(
+        kind="contract",
+        saved_tender_id=uuid.uuid4(),
+        tender=tender,
+        deadline=date(2026, 12, 21),
+        deadline_has_time=False,
+        deadline_note="ч. 15 ст. 3.2 223-ФЗ",
+    )
+    _, body = build_digest([item])
+    assert "21.12.2026" in body
+    assert "ч. 15 ст. 3.2 223-ФЗ" in body

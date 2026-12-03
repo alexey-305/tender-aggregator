@@ -84,6 +84,7 @@ class ReminderItem:
     tender: Tender
     deadline: datetime | date | None
     deadline_has_time: bool = True
+    deadline_note: str | None = None
 
 
 def _as_aware_utc(value: datetime) -> datetime:
@@ -112,15 +113,35 @@ def _deadline_sort_key(item: ReminderItem):
 
 
 def compute_contract_deadline(tender: Tender, protocol: TenderProtocol | None) -> date | None:
+    """Return only a deadline supported by source data and the applicable law.
+
+    223-FZ competitive procurement: the ordinary outer limit is 20 calendar
+    days from publication of the final protocol (part 15, article 3.2).
+    Approval/complaint cases have a separate five-day rule and are not inferred
+    without source evidence.
+
+    44-FZ: the supplier's signing period runs from publication of the contract
+    draft (normally five working days; for an electronic quotation, one working
+    day). The connector currently stores the final protocol but not the draft
+    publication timestamp, so deriving a due date from the protocol would be
+    misleading. Non-competitive 223-FZ procurements are governed by the
+    customer's procurement regulation and are not assigned a generic deadline.
+    """
     if protocol is None or protocol.published_at is None:
         return None
-    published = protocol.published_at
-    is_electronic_quotation_44fz = (
-        tender.law == TenderLaw.FZ_44 and tender.procedure_type == ProcedureType.REQUEST_FOR_QUOTATIONS
-    )
-    days = 1 if is_electronic_quotation_44fz else 2
-    return published.date() + timedelta(days=days)
+    if tender.law != TenderLaw.FZ_223:
+        return None
 
+    competitive_types = {
+        ProcedureType.ELECTRONIC_AUCTION,
+        ProcedureType.OPEN_TENDER,
+        ProcedureType.REQUEST_FOR_QUOTATIONS,
+        ProcedureType.REQUEST_FOR_PROPOSALS,
+    }
+    if tender.procedure_type not in competitive_types:
+        return None
+
+    return protocol.published_at.date() + timedelta(days=20)
 
 async def collect_reminders_for_account(session: AsyncSession, account_id) -> list[ReminderItem]:
     now = datetime.now(timezone.utc)
@@ -156,7 +177,17 @@ async def collect_reminders_for_account(session: AsyncSession, account_id) -> li
             contract_deadline = compute_contract_deadline(tender, final_protocol)
             if contract_deadline is not None:
                 items.append(
-                    ReminderItem(kind="contract", saved_tender_id=saved.id, tender=tender, deadline=contract_deadline, deadline_has_time=False)
+                    ReminderItem(
+                        kind="contract",
+                        saved_tender_id=saved.id,
+                        tender=tender,
+                        deadline=contract_deadline,
+                        deadline_has_time=False,
+                        deadline_note=(
+                            "ч. 15 ст. 3.2 223-ФЗ; обычный предельный срок, "
+                            "при одобрении или жалобе применяется специальное правило"
+                        ),
+                    )
                 )
 
     return items
@@ -185,6 +216,8 @@ def build_digest(items: list[ReminderItem]) -> tuple[str, str]:
             deadline_text = f"срок — {_as_aware_utc(item.deadline).astimezone(MOSCOW_TZ):%d.%m.%Y}"
         else:
             deadline_text = f"срок — {item.deadline:%d.%m.%Y}"
+        if item.deadline_note:
+            deadline_text += f" ({item.deadline_note})"
         link = f"{settings.frontend_base_url}/?tender={item.tender.id}"
         lines.append(f"• [{label}] {item.tender.title or item.tender.subject} — {deadline_text}\n  {link}")
 
