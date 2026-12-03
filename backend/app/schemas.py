@@ -234,6 +234,7 @@ class TenderOut(TenderBase):
     # TenderDetailOut только дублировала бы эти же поля без выгоды.
     description: str | None = None
     submission_start_date: datetime | None = None
+    submission_start_date_has_time: bool = True
     procedure_date: datetime | None = None
     # Дата подведения итогов — подтверждённое реальной страницей извещения
     # ЕИС поле, отдельное от procedure_date.
