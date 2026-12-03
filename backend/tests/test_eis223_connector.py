@@ -342,9 +342,13 @@ def test_parse_223_notification_xml_extracts_platform_and_href():
 
     assert card.data["platform_name"] == "РТС-тендер"
     assert card.data["platform_url"] == "www.rts-tender.ru"
-    # ns2:urlEIS — реальное поле прямой ссылки (аналог commonInfo/href у
-    # 44-ФЗ), ведёт в личный кабинет (lk.zakupki.gov.ru/.../private/...).
+    # Для перехода пользователя используем прямую карточку на ЭТП (urlVSRZ),
+    # а приватная ссылка ЕИС остаётся отдельно в raw_payload.
     assert card.data["href"] == (
+        "https://223.rts-tender.ru/supplier/auction/Trade/View.aspx?Id=4125569"
+    )
+    assert card.data["href_etp"] == card.data["href"]
+    assert card.data["href_eis"] == (
         "https://lk.zakupki.gov.ru/223/purchase/private/purchase/notice-info/"
         "details.html?noticeInfoId=20569460"
     )
