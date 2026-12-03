@@ -415,6 +415,15 @@ async def generate_ai_report(
         if legal_bases:
             financial_fields["national_regime_basis"] = "; ".join(legal_bases)
 
+    participant_requirement_items = structured_result.get("participant_requirements", [])
+    flag_by_type = {
+        "experience": "experience_required",
+        "license": "license_required",
+        "additional": "additional_participant_requirements",
+    }
+    for item in participant_requirement_items:
+        financial_fields[flag_by_type[item["type"]]] = True
+
     participant_items = structured_result.get("participant_conditions", [])
     if participant_items:
         participant_types = {item["type"] for item in participant_items}
