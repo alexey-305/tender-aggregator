@@ -82,6 +82,11 @@ export const api = {
     request(`/tenders/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   listTenderDocuments: (id) => request(`/tenders/${id}/documents`),
   listTenderProtocols: (id) => request(`/tenders/${id}/protocols`),
+  createAIReport: (tenderId) => request(`/tenders/${tenderId}/ai-reports`, { method: "POST" }),
+  listAIReports: (tenderId) => request(`/tenders/${tenderId}/ai-reports`),
+  listAIChatMessages: (reportId) => request(`/ai-reports/${reportId}/messages`),
+  sendAIChatMessage: (reportId, content) =>
+    request(`/ai-reports/${reportId}/messages`, { method: "POST", body: JSON.stringify({ content }) }),
 
   // --- рабочая доска (канбан "Мои тендеры") ---
   listSavedTenders: () => request("/saved-tenders"),

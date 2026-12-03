@@ -1746,3 +1746,67 @@ body {
   padding: 7px 10px;
   font-size: 13px;
 }
+
+
+.ai-analysis {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px;
+  background: var(--surface);
+}
+.ai-analysis__hint {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 8px 0 12px;
+}
+.ai-analysis__toolbar, .ai-analysis__ask {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.ai-analysis__summary {
+  margin: 14px 0;
+  line-height: 1.55;
+}
+.ai-analysis__group {
+  margin-top: 16px;
+}
+.ai-analysis__group h4, .ai-analysis__chat h4 {
+  margin: 0 0 8px;
+}
+.ai-analysis__item {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  line-height: 1.45;
+}
+.ai-analysis__citation {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.ai-analysis__error {
+  margin-top: 10px;
+  color: var(--danger, #b42318);
+  font-size: 13px;
+}
+.ai-analysis__chat {
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+.ai-analysis__message {
+  padding: 8px 10px;
+  margin: 6px 0;
+  border-radius: 8px;
+  background: var(--surface-muted, #f5f5f5);
+  white-space: pre-wrap;
+}
+.ai-analysis__message strong {
+  display: block;
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+.ai-analysis__ask input {
+  flex: 1;
+  min-width: 0;
+}

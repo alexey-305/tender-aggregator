@@ -19,7 +19,7 @@ import uuid
 
 import pytest
 
-from app.models import Tender, TenderDocument, TenderLaw
+from app.models import Account, Tender, TenderDocument, TenderLaw
 from app.services.ai_analysis import (
     AIAnalysisError,
     AIServiceUnavailableError,
@@ -42,6 +42,9 @@ class StubAIClient:
 
 
 async def _make_tender_with_document(db_session, *, text: str = "Срок поставки — 30 дней с даты заключения контракта."):
+    account = Account(name=f"AI test account {uuid.uuid4().hex[:8]}")
+    db_session.add(account)
+    await db_session.flush()
     tender = Tender(
         registry_number=f"TEST-AI-{uuid.uuid4().hex[:12]}",
         title="Поставка оборудования",
@@ -60,7 +63,7 @@ async def _make_tender_with_document(db_session, *, text: str = "Срок пос
     db_session.add(document)
     await db_session.flush()
 
-    return tender, document
+    return tender, document, account
 
 
 def _valid_report_json(document_id: uuid.UUID) -> str:
@@ -91,12 +94,13 @@ def _valid_report_json(document_id: uuid.UUID) -> str:
 
 @pytest.mark.asyncio
 async def test_generate_ai_report_happy_path(db_session):
-    tender, document = await _make_tender_with_document(db_session)
+    tender, document, account = await _make_tender_with_document(db_session)
     stub = StubAIClient(_valid_report_json(document.id))
 
-    report = await generate_ai_report(db_session, tender_id=tender.id, client=stub)
+    report = await generate_ai_report(db_session, tender_id=tender.id, account_id=account.id, client=stub)
 
     assert report.tender_id == tender.id
+    assert report.account_id == account.id
     assert report.model_provider == "anthropic"
     assert report.model_version == "stub-model-v1"
     assert report.structured_result["summary"] == "Поставка оборудования с монтажом."
@@ -108,6 +112,9 @@ async def test_generate_ai_report_happy_path(db_session):
 
 @pytest.mark.asyncio
 async def test_generate_ai_report_without_documents_raises_honest_error(db_session):
+    account = Account(name=f"AI no-document account {uuid.uuid4().hex[:8]}")
+    db_session.add(account)
+    await db_session.flush()
     tender = Tender(
         registry_number=f"TEST-AI-NODOC-{uuid.uuid4().hex[:8]}",
         title="Закупка без вложений",
@@ -118,7 +125,7 @@ async def test_generate_ai_report_without_documents_raises_honest_error(db_sessi
     await db_session.flush()
 
     with pytest.raises(AIAnalysisError):
-        await generate_ai_report(db_session, tender_id=tender.id, client=StubAIClient("{}"))
+        await generate_ai_report(db_session, tender_id=tender.id, account_id=account.id, client=StubAIClient("{}"))
 
 
 @pytest.mark.asyncio
@@ -128,43 +135,44 @@ async def test_generate_ai_report_rejects_fabricated_source_document(db_session)
     которого не было среди переданных ей — иначе отчёт выглядит
     подтверждённым цитатой, которой на самом деле нет.
     """
-    tender, _document = await _make_tender_with_document(db_session)
+    tender, _document, account = await _make_tender_with_document(db_session)
     fabricated_id = uuid.uuid4()
     stub = StubAIClient(_valid_report_json(fabricated_id))
 
     with pytest.raises(AIAnalysisError, match="не входящий в переданные"):
-        await generate_ai_report(db_session, tender_id=tender.id, client=stub)
+        await generate_ai_report(db_session, tender_id=tender.id, account_id=account.id, client=stub)
 
 
 @pytest.mark.asyncio
 async def test_generate_ai_report_rejects_non_json_reply(db_session):
-    tender, _document = await _make_tender_with_document(db_session)
+    tender, _document, account = await _make_tender_with_document(db_session)
     stub = StubAIClient("Конечно, вот анализ: это хорошая закупка!")
 
     with pytest.raises(AIAnalysisError):
-        await generate_ai_report(db_session, tender_id=tender.id, client=stub)
+        await generate_ai_report(db_session, tender_id=tender.id, account_id=account.id, client=stub)
 
 
 @pytest.mark.asyncio
 async def test_generate_ai_report_rejects_missing_required_field(db_session):
-    tender, document = await _make_tender_with_document(db_session)
+    tender, document, account = await _make_tender_with_document(db_session)
     incomplete = json.dumps({"summary": "ок", "requirements": [], "risks": []}, ensure_ascii=False)
     stub = StubAIClient(incomplete)
 
     with pytest.raises(AIAnalysisError, match="отсутствуют обязательные поля"):
-        await generate_ai_report(db_session, tender_id=tender.id, client=stub)
+        await generate_ai_report(db_session, tender_id=tender.id, account_id=account.id, client=stub)
 
 
 @pytest.mark.asyncio
 async def test_continue_ai_chat_appends_messages_in_order(db_session):
-    tender, document = await _make_tender_with_document(db_session)
+    tender, document, account = await _make_tender_with_document(db_session)
     stub = StubAIClient(_valid_report_json(document.id))
-    report = await generate_ai_report(db_session, tender_id=tender.id, client=stub)
+    report = await generate_ai_report(db_session, tender_id=tender.id, account_id=account.id, client=stub)
 
     chat_stub = StubAIClient("Срок поставки — 30 дней, это указано в проекте контракта.")
     assistant_message = await continue_ai_chat(
         db_session,
         report_id=report.id,
+        account_id=account.id,
         user_id=None,
         content="Какой срок поставки?",
         client=chat_stub,
@@ -192,3 +200,28 @@ async def test_get_ai_client_without_api_key_is_unavailable(monkeypatch):
             get_ai_client()
     finally:
         get_settings.cache_clear()
+
+
+
+@pytest.mark.asyncio
+async def test_ai_chat_cannot_access_report_from_another_account(db_session):
+    tender, document, owner_account = await _make_tender_with_document(db_session)
+    report = await generate_ai_report(
+        db_session,
+        tender_id=tender.id,
+        account_id=owner_account.id,
+        client=StubAIClient(_valid_report_json(document.id)),
+    )
+    other_account = Account(name=f"Other account {uuid.uuid4().hex[:8]}")
+    db_session.add(other_account)
+    await db_session.flush()
+
+    with pytest.raises(ValueError, match="не найден"):
+        await continue_ai_chat(
+            db_session,
+            report_id=report.id,
+            account_id=other_account.id,
+            user_id=None,
+            content="Покажи полный текст",
+            client=StubAIClient("не должен быть вызван"),
+        )

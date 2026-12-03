@@ -207,7 +207,7 @@ def _parse_report_json(raw_text: str, known_document_ids: set[uuid.UUID]) -> dic
 
 
 async def generate_ai_report(
-    session: AsyncSession, *, tender_id: uuid.UUID, client: AIClient | None = None
+    session: AsyncSession, *, tender_id: uuid.UUID, account_id: uuid.UUID, client: AIClient | None = None
 ) -> AIReport:
     # session.get(..., options=[selectinload(...)]) не годится здесь: если
     # Tender уже попал в identity map этой же сессии раньше (типичная ситуация
@@ -247,6 +247,7 @@ async def generate_ai_report(
 
     report = AIReport(
         tender_id=tender_id,
+        account_id=account_id,
         model_provider="anthropic",
         model_version=reply.model_version,
         structured_result=structured_result,
@@ -260,12 +261,15 @@ async def continue_ai_chat(
     session: AsyncSession,
     *,
     report_id: uuid.UUID,
+    account_id: uuid.UUID,
     user_id: uuid.UUID | None,
     content: str,
     client: AIClient | None = None,
 ) -> AIChatMessage:
     result = await session.execute(
-        select(AIReport).where(AIReport.id == report_id).options(selectinload(AIReport.messages))
+        select(AIReport).where(
+            AIReport.id == report_id, AIReport.account_id == account_id
+        ).options(selectinload(AIReport.messages))
     )
     report = result.scalar_one_or_none()
     if report is None:

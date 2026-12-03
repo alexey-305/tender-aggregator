@@ -282,6 +282,7 @@ export default function TenderDetailPanel({
             </div>
           </div>
 
+          <TenderAIAnalysis tenderId={tender.id} documents={documents} />
           {renderOrderedBlocks(tender, documents, protocols, isFz44)}
         </div>
 
@@ -552,4 +553,158 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44) {
     : ["schedule", "customer", "contacts", "lots", "description", "requirements", "results", "protocol", "documents"];
 
   return order.map((key) => blocks[key]).filter(Boolean);
+}
+
+
+
+function TenderAIAnalysis({ tenderId, documents }) {
+  const [reports, setReports] = useState([]);
+  const [activeReport, setActiveReport] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [question, setQuestion] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  const loadMessages = async (reportId) => {
+    if (!reportId) return;
+    try {
+      setMessages(await api.listAIChatMessages(reportId));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось загрузить историю чата");
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    setError(null);
+    setReports([]);
+    setActiveReport(null);
+    setMessages([]);
+    api.listAIReports(tenderId).then((rows) => {
+      if (cancelled) return;
+      setReports(rows);
+      if (rows.length) {
+        setActiveReport(rows[0]);
+        api.listAIChatMessages(rows[0].id).then((items) => {
+          if (!cancelled) setMessages(items);
+        }).catch(() => {});
+      }
+    }).catch((err) => {
+      if (!cancelled) setError(err instanceof ApiError ? err.message : "Не удалось загрузить AI-отчёты");
+    });
+    return () => { cancelled = true; };
+  }, [tenderId]);
+
+  const generate = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const report = await api.createAIReport(tenderId);
+      setReports((prev) => [report, ...prev]);
+      setActiveReport(report);
+      setMessages([]);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось сформировать AI-анализ");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const ask = async (event) => {
+    event.preventDefault();
+    const text = question.trim();
+    if (!text || !activeReport) return;
+    setChatBusy(true);
+    setError(null);
+    try {
+      await api.sendAIChatMessage(activeReport.id, text);
+      setQuestion("");
+      await loadMessages(activeReport.id);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось отправить вопрос");
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
+  const sections = [
+    ["requirements", "Требования"],
+    ["risks", "Риски"],
+    ["key_dates", "Сроки и даты"],
+    ["security", "Обеспечение"],
+  ];
+
+  return (
+    <section className="detail-section ai-analysis">
+      <div className="detail-section__title">AI-анализ документации</div>
+      <p className="ai-analysis__hint">
+        Анализируются только документы, из которых уже извлечён текст. Каждый вывод должен содержать ссылку на документ и подтверждающую цитату.
+      </p>
+      <div className="ai-analysis__toolbar">
+        <button type="button" className="detail-rail__action" onClick={generate} disabled={busy || !documents.some((doc) => doc.is_indexed)}>
+          {busy ? "Формирование…" : activeReport ? "Сформировать новый анализ" : "Сформировать анализ"}
+        </button>
+        {reports.length > 1 && (
+          <select
+            value={activeReport?.id || ""}
+            onChange={(e) => {
+              const selected = reports.find((report) => report.id === e.target.value);
+              setActiveReport(selected || null);
+              loadMessages(selected?.id);
+            }}
+          >
+            {reports.map((report) => (
+              <option key={report.id} value={report.id}>
+                {new Date(report.generated_at).toLocaleString("ru-RU")}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      {!documents.some((doc) => doc.is_indexed) && (
+        <div className="ai-analysis__hint">Пока нет обработанных документов. Анализ станет доступен после извлечения текста из вложений.</div>
+      )}
+      {error && <div className="ai-analysis__error">{error}</div>}
+      {activeReport && (
+        <>
+          <p className="ai-analysis__summary">{activeReport.structured_result?.summary}</p>
+          {sections.map(([key, title]) => {
+            const items = activeReport.structured_result?.[key] || [];
+            if (!items.length) return null;
+            return (
+              <div className="ai-analysis__group" key={key}>
+                <h4>{title}</h4>
+                {items.map((item, index) => {
+                  const doc = documents.find((row) => row.id === item.source_document_id);
+                  return (
+                    <article className="ai-analysis__item" key={index}>
+                      <div>{item.text}{item.value ? `: ${item.value}` : ""}</div>
+                      <div className="ai-analysis__citation">
+                        {doc ? <a href={doc.file_url} target="_blank" rel="noreferrer">{doc.file_name}</a> : "Документ-источник"}
+                        {item.quote ? <> — «{item.quote}»</> : null}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            );
+          })}
+          <div className="ai-analysis__chat">
+            <h4>Вопрос по документации</h4>
+            {messages.map((message) => (
+              <div className={`ai-analysis__message ai-analysis__message--${message.role}`} key={message.id}>
+                <strong>{message.role === "user" ? "Вы" : "AI"}</strong>
+                <div>{message.content}</div>
+              </div>
+            ))}
+            <form onSubmit={ask} className="ai-analysis__ask">
+              <input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Задайте вопрос по условиям закупки…" />
+              <button type="submit" disabled={chatBusy || !question.trim()}>{chatBusy ? "Отправка…" : "Спросить"}</button>
+            </form>
+          </div>
+        </>
+      )}
+    </section>
+  );
 }

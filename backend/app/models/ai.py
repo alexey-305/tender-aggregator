@@ -19,6 +19,10 @@ class AIReport(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "ai_reports"
 
     tender_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenders.id"))
+    # New reports are always scoped to the SaaS account. Nullable only for
+    # legacy rows created before account isolation was introduced; API queries
+    # never return those unscoped legacy reports.
+    account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
 
     model_provider: Mapped[str] = mapped_column(String(64))
     model_version: Mapped[str] = mapped_column(String(128))

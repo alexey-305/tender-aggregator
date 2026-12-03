@@ -407,6 +407,7 @@ class AIReportOut(BaseModel):
 
     id: uuid.UUID
     tender_id: uuid.UUID
+    account_id: uuid.UUID | None = None
     model_provider: str
     model_version: str
     structured_result: dict
