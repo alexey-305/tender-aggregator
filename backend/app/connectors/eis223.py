@@ -212,6 +212,11 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
     registration_number = _text(_child(data, "registrationNumber"))
     name = _text(_child(data, "name"))
     url_eis = _text(_child(data, "urlEIS"))
+    # В реальном извещении 223-ФЗ urlVSRZ ведёт непосредственно на карточку
+    # закупки на ЭТП. urlEIS ведёт в приватный раздел личного кабинета ЕИС.
+    # Для перехода пользователя приоритетна карточка ЭТП; ссылка ЕИС остаётся
+    # в raw_payload как href_eis для диагностики и fallback.
+    url_vsrz = _text(_child(data, "urlVSRZ"))
 
     customer_elem = _child(data, "customer", "mainInfo")
     customer = None
@@ -404,10 +409,12 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
         "contact_email": contact_email,
         "platform_name": platform_name,
         "platform_url": platform_url,
-        # ns2:urlEIS — реальное подтверждённое поле прямой ссылки (аналог
-        # commonInfo/href у 44-ФЗ), но ведёт в lk.zakupki.gov.ru/.../private/...
-        # (личный кабинет), не на публичную страницу — см. докстринг модуля.
-        "href": url_eis,
+        # Приоритетная ссылка — urlVSRZ (карточка закупки на ЭТП); urlEIS
+        # сохраняется в raw_payload отдельно как href_eis, поскольку ведёт
+        # в приватный раздел ЕИС и может требовать авторизации.
+        "href": url_vsrz or url_eis,
+        "href_eis": url_eis,
+        "href_etp": url_vsrz,
     }
 
     return RawTenderCard(
