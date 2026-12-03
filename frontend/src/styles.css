@@ -1200,7 +1200,7 @@ body {
 
 .workspace__grid {
   display: grid;
-  grid-template-columns: 340px 1fr;
+  grid-template-columns: minmax(380px, 42%) minmax(0, 58%);
   flex: 1;
   min-height: 0;
 }
@@ -1213,7 +1213,7 @@ body {
 /* Средняя (теперь первая) колонка — список закупок по активному ключу */
 .workspace-list {
   border-right: 1px solid var(--border);
-  padding: 18px 16px;
+  padding: 16px 12px;
 }
 
 .workspace-list__header {
@@ -1319,7 +1319,7 @@ body {
 
 /* Правая колонка — карточка закупки */
 .workspace-detail {
-  padding: 22px 28px;
+  padding: 20px 22px;
 }
 
 /* Внутри карточки: основной контент + узкая правая "полка" (быстрые

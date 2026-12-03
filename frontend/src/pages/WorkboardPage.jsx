@@ -15,6 +15,7 @@ export default function WorkboardPage() {
   const [activeTab, setActiveTab] = useState(null);
 
   const enabledCodes = me?.account?.enabled_workboard_tabs || ["applications", "auction", "contract"];
+  const enabledStatuses = me?.account?.enabled_quick_statuses || ["analysis", "approval", "preparing_bid", "submitted", "won", "lost", "declined"];
   const visibleTabs = useMemo(() => TABS.filter((t) => enabledCodes.includes(t.code)), [enabledCodes]);
 
   useEffect(() => {
@@ -129,7 +130,7 @@ export default function WorkboardPage() {
       ) : currentTab?.statuses ? (
         <WorkboardColumn
           items={itemsForTab}
-          statuses={currentTab.statuses}
+          statuses={currentTab.statuses.filter((status) => enabledStatuses.includes(status))}
           onStatusChange={changeStatus}
           onHide={hide}
           onLabelsChange={changeLabels}
