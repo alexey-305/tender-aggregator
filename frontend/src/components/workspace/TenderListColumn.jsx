@@ -157,7 +157,7 @@ export default function TenderListColumn({
                   </span>
                   {daysLeftLabel(tender.submission_end_date, tender.submission_end_date_has_time) && (
                     <span className="workspace-list__card-deadline">
-                      {daysLeftLabel(tender.submission_end_date)}
+                      {daysLeftLabel(tender.submission_end_date, tender.submission_end_date_has_time)}
                     </span>
                   )}
                 </div>
