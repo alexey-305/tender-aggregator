@@ -26,7 +26,7 @@ from app.models.tender import (
     TenderProtocol,
     TenderVersion,
 )
-from app.models.workspace import Comment, Notification, SavedTender, SearchTemplate, Task
+from app.models.workspace import Comment, Notification, SavedTender, SearchTemplate, Task, TenderFavorite
 
 __all__ = [
     "Account",
@@ -60,6 +60,7 @@ __all__ = [
     "Comment",
     "Notification",
     "SavedTender",
+    "TenderFavorite",
     "SearchTemplate",
     "Task",
 ]

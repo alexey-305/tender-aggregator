@@ -15,8 +15,9 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.database import get_db
+from app.deps import get_optional_current_account_id
 from app.main import app
-from app.models import Organization, ProcedureType, Tender, TenderDocument, TenderLaw
+from app.models import Account, Organization, ProcedureType, Tender, TenderDocument, TenderFavorite, TenderLaw
 
 
 @pytest.mark.asyncio
@@ -230,3 +231,52 @@ async def test_customer_filter_matches_by_inn_or_name(db_session):
     name_ids = {item["id"] for item in by_name.json()["items"]}
     assert str(school_tender.id) in name_ids
     assert str(hospital_tender.id) not in name_ids
+
+
+
+@pytest.mark.asyncio
+async def test_favorites_are_isolated_by_account(db_session):
+    account_a = Account(name="Favorite account A")
+    account_b = Account(name="Favorite account B")
+    db_session.add_all([account_a, account_b])
+    await db_session.flush()
+    favorite_tender = Tender(
+        registry_number="TEST-FAVORITE-0001",
+        title="Избранная закупка",
+        subject="Избранная закупка",
+        law=TenderLaw.FZ_44,
+    )
+    other_tender = Tender(
+        registry_number="TEST-FAVORITE-0002",
+        title="Обычная закупка",
+        subject="Обычная закупка",
+        law=TenderLaw.FZ_44,
+    )
+    db_session.add_all([favorite_tender, other_tender])
+    await db_session.flush()
+    db_session.add(TenderFavorite(account_id=account_a.id, tender_id=favorite_tender.id))
+    await db_session.commit()
+
+    async def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_optional_current_account_id] = lambda: account_a.id
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response_a = await client.get("/api/tenders", params={"is_favorite": "true"})
+            detail_a = await client.get(f"/api/tenders/{favorite_tender.id}")
+        assert response_a.status_code == 200
+        assert [row["id"] for row in response_a.json()["items"]] == [str(favorite_tender.id)]
+        assert detail_a.json()["is_favorite"] is True
+
+        app.dependency_overrides[get_optional_current_account_id] = lambda: account_b.id
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response_b = await client.get("/api/tenders", params={"is_favorite": "true"})
+            detail_b = await client.get(f"/api/tenders/{favorite_tender.id}")
+        assert response_b.status_code == 200
+        assert response_b.json()["items"] == []
+        assert detail_b.json()["is_favorite"] is False
+    finally:
+        app.dependency_overrides.clear()

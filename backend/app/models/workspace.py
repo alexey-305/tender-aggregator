@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -24,6 +24,21 @@ class SearchTemplate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_found_count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+
+
+class TenderFavorite(UUIDPrimaryKeyMixin, Base):
+    """Персональное избранное закупок внутри SaaS-аккаунта."""
+
+    __tablename__ = "tender_favorites"
+    __table_args__ = (
+        UniqueConstraint("account_id", "tender_id", name="uq_tender_favorite_account_tender"),
+    )
+
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
+    tender_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenders.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class SavedTender(UUIDPrimaryKeyMixin, TimestampMixin, Base):

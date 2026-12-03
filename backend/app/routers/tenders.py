@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.database import get_db
-from app.models import Organization, ProcedureType, Tender, TenderDocument, TenderLaw, TenderProtocol, TenderStatus
+from app.deps import get_optional_current_account_id
+from app.models import Organization, ProcedureType, Tender, TenderDocument, TenderFavorite, TenderLaw, TenderProtocol, TenderStatus
 from app.schemas import TenderDocumentOut, TenderListResponse, TenderOut, TenderProtocolOut, TenderUpdate
 from app.services.search_index import IndexUnavailableError, search_tenders
 from app.services.document_matches import build_document_matches
@@ -30,6 +31,7 @@ router = APIRouter(prefix="/api/tenders", tags=["tenders"])
 @router.get("", response_model=TenderListResponse)
 async def list_tenders(
     db: AsyncSession = Depends(get_db),
+    account_id: uuid.UUID | None = Depends(get_optional_current_account_id),
     q: str | None = Query(default=None, description="Поиск по названию/предмету/заказчику"),
     law: TenderLaw | None = None,
     status: TenderStatus | None = None,
@@ -120,8 +122,17 @@ async def list_tenders(
         stmt = stmt.where(Tender.nmck <= max_nmck)
         count_stmt = count_stmt.where(Tender.nmck <= max_nmck)
     if is_favorite is not None:
-        stmt = stmt.where(Tender.is_favorite == is_favorite)
-        count_stmt = count_stmt.where(Tender.is_favorite == is_favorite)
+        if account_id is None:
+            favorite_condition = False if is_favorite else True
+            stmt = stmt.where(favorite_condition)
+            count_stmt = count_stmt.where(favorite_condition)
+        else:
+            favorite_ids = select(TenderFavorite.tender_id).where(TenderFavorite.account_id == account_id)
+            favorite_condition = Tender.id.in_(favorite_ids)
+            if not is_favorite:
+                favorite_condition = ~favorite_condition
+            stmt = stmt.where(favorite_condition)
+            count_stmt = count_stmt.where(favorite_condition)
     if okpd2:
         # Префиксное совпадение, как у реальных сервисов мониторинга закупок
         # (Тендерплан/Сельдон) — "26" должен находить и "26.20.11", а не
@@ -184,9 +195,22 @@ async def list_tenders(
         items = result.scalars().all()
 
     document_matches = await build_document_matches(db, [item.id for item in items], [q] if q else [])
+    favorite_ids_set: set[uuid.UUID] = set()
+    if account_id and items:
+        favorite_result = await db.execute(
+            select(TenderFavorite.tender_id).where(
+                TenderFavorite.account_id == account_id,
+                TenderFavorite.tender_id.in_([item.id for item in items]),
+            )
+        )
+        favorite_ids_set = set(favorite_result.scalars().all())
+    response_items = [
+        TenderOut.model_validate(item).model_copy(update={"is_favorite": item.id in favorite_ids_set})
+        for item in items
+    ]
 
     return TenderListResponse(
-        items=items,
+        items=response_items,
         total=total,
         page=page,
         page_size=page_size,
@@ -197,7 +221,11 @@ async def list_tenders(
 
 
 @router.get("/{tender_id}", response_model=TenderOut)
-async def get_tender(tender_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+async def get_tender(
+    tender_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    account_id: uuid.UUID | None = Depends(get_optional_current_account_id),
+):
     stmt = select(Tender).where(Tender.id == tender_id).options(
         selectinload(Tender.customer),
         selectinload(Tender.platform),
@@ -208,11 +236,24 @@ async def get_tender(tender_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     tender = result.scalar_one_or_none()
     if tender is None:
         raise HTTPException(status_code=404, detail="Тендер не найден")
-    return tender
+    is_favorite = False
+    if account_id:
+        favorite = await db.execute(
+            select(TenderFavorite.id).where(
+                TenderFavorite.account_id == account_id, TenderFavorite.tender_id == tender_id
+            )
+        )
+        is_favorite = favorite.scalar_one_or_none() is not None
+    return TenderOut.model_validate(tender).model_copy(update={"is_favorite": is_favorite})
 
 
 @router.patch("/{tender_id}", response_model=TenderOut)
-async def update_tender(tender_id: uuid.UUID, payload: TenderUpdate, db: AsyncSession = Depends(get_db)):
+async def update_tender(
+    tender_id: uuid.UUID,
+    payload: TenderUpdate,
+    db: AsyncSession = Depends(get_db),
+    account_id: uuid.UUID | None = Depends(get_optional_current_account_id),
+):
     stmt = select(Tender).where(Tender.id == tender_id).options(
         selectinload(Tender.customer),
         selectinload(Tender.platform),
@@ -227,11 +268,30 @@ async def update_tender(tender_id: uuid.UUID, payload: TenderUpdate, db: AsyncSe
     if payload.status is not None:
         tender.status = payload.status
     if payload.is_favorite is not None:
-        tender.is_favorite = payload.is_favorite
+        if account_id is None:
+            raise HTTPException(status_code=401, detail="Для управления избранным требуется авторизация")
+        favorite_result = await db.execute(
+            select(TenderFavorite).where(
+                TenderFavorite.account_id == account_id, TenderFavorite.tender_id == tender_id
+            )
+        )
+        favorite = favorite_result.scalar_one_or_none()
+        if payload.is_favorite and favorite is None:
+            db.add(TenderFavorite(account_id=account_id, tender_id=tender_id))
+        elif not payload.is_favorite and favorite is not None:
+            await db.delete(favorite)
 
     await db.commit()
     await db.refresh(tender)
-    return tender
+    is_favorite = False
+    if account_id:
+        favorite_result = await db.execute(
+            select(TenderFavorite.id).where(
+                TenderFavorite.account_id == account_id, TenderFavorite.tender_id == tender_id
+            )
+        )
+        is_favorite = favorite_result.scalar_one_or_none() is not None
+    return TenderOut.model_validate(tender).model_copy(update={"is_favorite": is_favorite})
 
 
 @router.get("/{tender_id}/documents", response_model=list[TenderDocumentOut])
