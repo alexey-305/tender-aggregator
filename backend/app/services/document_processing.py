@@ -112,7 +112,10 @@ async def process_pending_documents(session: AsyncSession) -> int:
         (
             await session.execute(
                 select(TenderDocument)
-                .where(TenderDocument.is_indexed.is_(False))
+                .where(
+                    TenderDocument.is_indexed.is_(False),
+                    TenderDocument.is_current.is_(True),
+                )
                 .limit(MAX_PENDING_PER_RUN)
             )
         )

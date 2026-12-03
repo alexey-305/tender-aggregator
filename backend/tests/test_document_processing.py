@@ -107,7 +107,7 @@ async def test_process_document_downloads_and_extracts_text(db_session, local_fi
 
 
 @pytest.mark.asyncio
-async def test_process_pending_documents_processes_only_unindexed(db_session, local_file_server):
+async def test_process_pending_documents_processes_only_unindexed(db_session, local_file_server, monkeypatch):
     tender = Tender(
         registry_number="TEST-DOC-0000000002",
         title="Поставка ноутбуков 2",
@@ -138,6 +138,19 @@ async def test_process_pending_documents_processes_only_unindexed(db_session, lo
     db_session.add_all([pending_doc, already_done_doc, superseded_doc])
     await db_session.flush()
 
+    from app.services import document_processing as processing
+
+    original_fetch = processing.fetch_document_bytes
+    fetched_urls = []
+
+    async def guarded_fetch(url):
+        fetched_urls.append(url)
+        if "superseded" in url:
+            raise AssertionError("Старая версия документа не должна повторно скачиваться")
+        return await original_fetch(url)
+
+    monkeypatch.setattr(processing, "fetch_document_bytes", guarded_fetch)
+
     # process_pending_documents теперь ещё и пытается переиндексировать
     # documents_text в OpenSearch для каждой затронутой закупки (полнотекстовый
     # поиск по вложениям) — в песочнице OpenSearch не поднят, и это должно
@@ -163,6 +176,7 @@ async def test_process_pending_documents_processes_only_unindexed(db_session, lo
     # Предыдущие версии сохраняются, но не гоняются повторно через OCR и не
     # участвуют в актуальном поисковом индексе.
     assert superseded_doc.is_indexed is False
+    assert fetched_urls == [local_file_server]
 
 
 @pytest.mark.asyncio
