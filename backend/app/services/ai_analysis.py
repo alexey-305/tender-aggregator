@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -49,12 +50,14 @@ REPORT_SYSTEM_PROMPT = """\
   "requirements": [
     {"text": "конкретное требование к участнику/товару/услуге",
      "source_document_id": "<uuid документа, из которого это требование>",
+     "page_number": 2,
      "quote": "короткая дословная цитата-подтверждение из этого документа"}
   ],
   "risks": [
     {"text": "конкретный риск для участника (формулировки, допускающие \
 отклонение заявки, нестандартные сроки, завышенные требования к опыту и т.п.)",
      "source_document_id": "<uuid документа>",
+     "page_number": 2,
      "quote": "короткая дословная цитата-подтверждение"}
   ],
   "key_dates": [
@@ -63,7 +66,7 @@ REPORT_SYSTEM_PROMPT = """\
   ],
   "security": [
     {"text": "требование по обеспечению заявки/контракта (сумма, форма)",
-     "source_document_id": "<uuid документа>", "quote": "цитата"}
+     "source_document_id": "<uuid документа>", "page_number": 2, "quote": "цитата"}
   ],
   "financial_conditions": [
     {"type": "advance | bid_security | contract_security | independent_guarantee | payment_terms",
@@ -73,16 +76,18 @@ REPORT_SYSTEM_PROMPT = """\
      "required": true,
      "form": "независимая гарантия или денежные средства",
      "source_document_id": "<uuid документа>",
+     "page_number": 2,
      "quote": "дословная цитата"}
   ]
 }
 
-КРИТИЧЕСКИ ВАЖНО: каждый элемент requirements/risks/key_dates/security обязан \
+КРИТИЧЕСКИ ВАЖНО: каждый элемент requirements/risks/key_dates/security/financial_conditions обязан \
 иметь source_document_id, РЕАЛЬНО присутствующий среди переданных тебе [DOC id=...], \
 и quote — дословную (или близкую к дословной) цитату, которую действительно можно \
-найти в тексте этого документа. Не придумывай требований и рисков, которых нет \
-в тексте. Если по какой-то категории в документах ничего нет — верни для неё \
-пустой список, а не выдуманные пункты."""
+найти в тексте этого документа. Если в тексте есть маркеры [PAGE:n], укажи page_number \
+по странице, на которой находится цитата; если маркеров страниц нет, укажи null. \
+Не придумывай требований и рисков, которых нет в тексте. Если по какой-то категории \
+в документах ничего нет — верни для неё пустой список, а не выдуманные пункты."""
 
 CHAT_SYSTEM_PROMPT = """\
 Ты продолжаешь разговор с пользователем по уже сформированному отчёту об \
@@ -171,6 +176,16 @@ def _build_documents_context(documents: list[TenderDocument], max_chars: int) ->
     return "\n\n".join(blocks)
 
 
+def _quote_page_number(document_text: str, quote: str) -> int | None:
+    normalized_text = " ".join(document_text.split())
+    normalized_quote = " ".join(quote.split())
+    position = normalized_text.casefold().find(normalized_quote.casefold())
+    if position < 0:
+        return None
+    markers = list(re.finditer(r"\[PAGE:(\d+)\]", normalized_text[:position], re.IGNORECASE))
+    return int(markers[-1].group(1)) if markers else None
+
+
 def _parse_report_json(raw_text: str, known_documents: dict[uuid.UUID, str]) -> dict[str, Any]:
     stripped = raw_text.strip()
     if stripped.startswith("```"):
@@ -222,6 +237,18 @@ def _parse_report_json(raw_text: str, known_documents: dict[uuid.UUID, str]) -> 
                 raise AIAnalysisError(
                     f"Цитата элемента в '{category}' не найдена в исходном документе {doc_id}: {quote[:160]!r}"
                 )
+            page_number = item.get("page_number")
+            if page_number is not None and (
+                isinstance(page_number, bool) or not isinstance(page_number, int) or page_number < 1
+            ):
+                raise AIAnalysisError(f"page_number должен быть положительным целым числом или null: {page_number!r}")
+            expected_page = _quote_page_number(known_documents[doc_id], quote)
+            if page_number is not None and page_number != expected_page:
+                raise AIAnalysisError(
+                    f"page_number={page_number} не соответствует странице цитаты (ожидалось {expected_page})"
+                )
+            item["page_number"] = expected_page
+
             if category == "financial_conditions":
                 allowed_types = {"advance", "bid_security", "contract_security", "independent_guarantee", "payment_terms"}
                 if item.get("type") not in allowed_types:
