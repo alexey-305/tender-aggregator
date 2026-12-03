@@ -7,6 +7,7 @@
   текстовый слой пуст или почти пуст (меньше MIN_TEXT_LEN_FOR_TEXT_LAYER
   символов на странице в среднем) — значит, это скан, и страницы рендерятся
   в изображения (pdf2image/poppler) и распознаются Tesseract OCR (lang=rus).
+- .doc — antiword, старый бинарный формат Word (устанавливается в backend image).
 - .docx — python-docx, параграфы + таблицы.
 - .xls/.xlsx — openpyxl, обходим все листы и ячейки (в закупках xls часто
   используется для расчёта НМЦК — таблица с формулами и числами).
@@ -24,6 +25,9 @@ from __future__ import annotations
 
 import io
 import logging
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 import docx
@@ -51,6 +55,8 @@ def extract_text(content: bytes, file_name: str) -> str | None:
 
     if suffix == ".pdf":
         return _extract_pdf(content)
+    if suffix == ".doc":
+        return _extract_doc(content)
     if suffix == ".docx":
         return _extract_docx(content)
     if suffix == ".xlsx":
@@ -97,6 +103,45 @@ def _extract_pdf(content: bytes) -> str | None:
         raise DocumentTextError(f"не удалось рендерить PDF в изображения для OCR: {exc}") from exc
     ocr_pages = [_ocr_image(img) or "" for img in images]
     return _pdf_pages_to_text(ocr_pages)
+
+
+def _extract_doc(content: bytes) -> str | None:
+    """Extract legacy binary Word documents through antiword.
+
+    The file is written to a short-lived temporary path because antiword's
+    input handling is more portable with a filename than stdin. The temp file
+    is removed even when the binary reports a parsing error.
+    """
+    binary = shutil.which("antiword")
+    if binary is None:
+        raise DocumentTextError(
+            "для обработки .doc требуется antiword; установите пакет antiword "
+            "или используйте backend Docker image с системными зависимостями"
+        )
+
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".doc", delete=False) as handle:
+            handle.write(content)
+            temp_path = handle.name
+        result = subprocess.run(
+            [binary, "-m", "UTF-8.txt", temp_path],
+            capture_output=True,
+            check=False,
+            timeout=90,
+        )
+        if result.returncode != 0:
+            error = result.stderr.decode("utf-8", errors="replace").strip()
+            raise DocumentTextError(f"antiword не смог прочитать DOC: {error or result.returncode}")
+        text = result.stdout.decode("utf-8", errors="replace").strip()
+        return text or None
+    except subprocess.TimeoutExpired as exc:
+        raise DocumentTextError("превышено время извлечения текста из DOC (90 секунд)") from exc
+    except OSError as exc:
+        raise DocumentTextError(f"не удалось запустить antiword: {exc}") from exc
+    finally:
+        if temp_path:
+            Path(temp_path).unlink(missing_ok=True)
 
 
 def _extract_docx(content: bytes) -> str | None:

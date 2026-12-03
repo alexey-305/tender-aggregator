@@ -156,3 +156,31 @@ def test_extract_text_pdf_preserves_page_numbers():
     assert text is not None
     assert "[PAGE:1]" in text
     assert "[PAGE:2]" in text
+
+
+
+def test_extract_text_legacy_doc_uses_antiword(monkeypatch):
+    import subprocess
+    import app.services.document_text as document_text
+
+    calls = {}
+
+    def fake_run(command, **kwargs):
+        calls["command"] = command
+        calls["input"] = kwargs
+        return subprocess.CompletedProcess(command, 0, stdout="Техническое задание".encode("utf-8"), stderr=b"")
+
+    monkeypatch.setattr(document_text.shutil, "which", lambda name: "/usr/bin/antiword")
+    monkeypatch.setattr(document_text.subprocess, "run", fake_run)
+    text = document_text.extract_text(b"legacy-doc-bytes", "specification.doc")
+    assert text == "Техническое задание"
+    assert calls["command"][:3] == ["/usr/bin/antiword", "-m", "UTF-8.txt"]
+    assert calls["input"]["timeout"] == 90
+
+
+def test_extract_text_legacy_doc_reports_missing_antiword(monkeypatch):
+    import app.services.document_text as document_text
+
+    monkeypatch.setattr(document_text.shutil, "which", lambda _name: None)
+    with pytest.raises(DocumentTextError, match="antiword"):
+        document_text.extract_text(b"legacy-doc-bytes", "specification.doc")
