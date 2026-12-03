@@ -16,6 +16,7 @@ import threading
 
 import openpyxl
 import pytest
+from sqlalchemy import select
 from httpx import ASGITransport, AsyncClient
 
 from app.config import get_settings
