@@ -370,7 +370,15 @@ export default function SearchTemplatesPage() {
           </div>
         </div>
         <textarea placeholder={"ИНН заказчиков — по одному на строку"} value={form.customer_inns} onChange={set("customer_inns")} rows={2} />
-        <textarea placeholder={"Регионы поставки — по одному на строку"} value={form.delivery_regions} onChange={set("delivery_regions")} rows={2} />
+        <div className="saved-key-form__field">
+          <span>Регионы поставки — по одному на строку</span>
+          <textarea placeholder="Введите или выберите регион из подсказок" value={form.delivery_regions} onChange={set("delivery_regions")} rows={2} />
+          <div className="saved-key-form__suggestions">
+            {dictionaries.regions.slice(0, 20).map((region) => (
+              <button type="button" key={region} onClick={() => addLine("delivery_regions", region)}>{region}</button>
+            ))}
+          </div>
+        </div>
         <div className="saved-key-form__field">
           <span>Способ закупки</span>
           {PROCEDURE_TYPES.filter((p) => p.value).map((p) => (
