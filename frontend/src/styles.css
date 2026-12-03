@@ -2359,3 +2359,35 @@ body {
   color: var(--text-muted);
   font-weight: 600;
 }
+
+
+.analytics-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.analytics-filter input {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+.analytics-link {
+  display: block;
+  margin-top: 5px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.analytics-customer-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.analytics-customer-header h2 {
+  margin: 0;
+}

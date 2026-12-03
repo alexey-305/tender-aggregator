@@ -18,6 +18,12 @@ export default function AnalyticsPage() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [competitorData, setCompetitorData] = useState(null);
+  const [competitorPrefix, setCompetitorPrefix] = useState("");
+  const [competitorLoading, setCompetitorLoading] = useState(true);
+  const [competitorError, setCompetitorError] = useState(null);
+  const [customerDetail, setCustomerDetail] = useState(null);
+  const [customerLoading, setCustomerLoading] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -25,6 +31,10 @@ export default function AnalyticsPage() {
       .then((result) => { if (!cancelled) setData(result); })
       .catch((err) => { if (!cancelled) setError(err instanceof ApiError ? err.message : "Не удалось загрузить аналитику"); })
       .finally(() => { if (!cancelled) setLoading(false); });
+    api.getCompetitorAnalytics()
+      .then((result) => { if (!cancelled) setCompetitorData(result); })
+      .catch((err) => { if (!cancelled) setCompetitorError(err instanceof ApiError ? err.message : "Не удалось загрузить конкурентов"); })
+      .finally(() => { if (!cancelled) setCompetitorLoading(false); });
     return () => { cancelled = true; };
   }, []);
 
@@ -34,6 +44,30 @@ export default function AnalyticsPage() {
 
   const overview = data.overview;
   const maxCustomer = Math.max(1, ...data.top_customers.map((row) => row.nmck_total));
+  const loadCompetitors = async () => {
+    setCompetitorLoading(true);
+    setCompetitorError(null);
+    try {
+      setCompetitorData(await api.getCompetitorAnalytics(competitorPrefix.trim()));
+    } catch (err) {
+      setCompetitorError(err instanceof ApiError ? err.message : "Не удалось загрузить конкурентов");
+    } finally {
+      setCompetitorLoading(false);
+    }
+  };
+
+  const loadCustomer = async (customer) => {
+    if (!customer?.id) return;
+    setCustomerLoading(true);
+    try {
+      setCustomerDetail(await api.getCustomerAnalytics(customer.id));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось загрузить аналитику заказчика");
+    } finally {
+      setCustomerLoading(false);
+    }
+  };
+
   const amountLabel = (rows) => rows.length
     ? rows.map((row) => formatMoney(row.total, row.currency)).join(" · ")
     : "—";
@@ -44,7 +78,13 @@ export default function AnalyticsPage() {
           <h1>Аналитика</h1>
           <p className="page__hint">{data.scope}</p>
         </div>
-        <button type="button" onClick={() => { setLoading(true); api.getAnalytics().then(setData).catch((err) => setError(err.message)).finally(() => setLoading(false)); }}>
+        <button type="button" onClick={() => {
+          setLoading(true);
+          Promise.all([api.getAnalytics(), api.getCompetitorAnalytics(competitorPrefix.trim())])
+            .then(([overviewResult, competitorResult]) => { setData(overviewResult); setCompetitorData(competitorResult); })
+            .catch((err) => setError(err.message))
+            .finally(() => setLoading(false));
+        }}>
           Обновить
         </button>
       </div>
@@ -76,7 +116,10 @@ export default function AnalyticsPage() {
                 <thead><tr><th>Заказчик</th><th>Закупок</th><th>Сумма НМЦК</th></tr></thead>
                 <tbody>{data.top_customers.map((row) => (
                   <tr key={row.inn || row.name}>
-                    <td><strong>{row.name}</strong><small>ИНН {row.inn || "не указан"}</small></td>
+                    <td>
+                      <strong>{row.name}</strong><small>ИНН {row.inn || "не указан"}</small>
+                      <button type="button" className="analytics-link" onClick={() => loadCustomer(row)}>История заказчика</button>
+                    </td>
                     <td>{row.tenders_count}</td>
                     <td>
                       <div>{formatMoney(row.nmck_total, row.currency)}</div>
@@ -90,26 +133,94 @@ export default function AnalyticsPage() {
         </section>
       </div>
 
-      <section className="analytics-card">
-        <h2>Конкуренты по участию в ваших закупках</h2>
-        <p className="page__hint">Расчёт строится только по участникам, которых источник раскрыл в протоколах. Если протоколы не содержат идентифицируемых участников, строки не появятся.</p>
-        {data.competitors.length ? (
-          <div className="analytics-table-wrap">
-            <table className="analytics-table">
-              <thead><tr><th>Организация</th><th>Участий</th><th>Побед</th><th>Проигрышей</th><th>Средняя цена заявки</th></tr></thead>
-              <tbody>{data.competitors.map((row) => (
-                <tr key={row.inn || row.name}>
-                  <td><strong>{row.name}</strong><small>ИНН {row.inn || "не указан"}</small></td>
-                  <td>{row.participations}</td>
-                  <td>{row.wins}</td>
-                  <td>{row.losses}</td>
-                  <td>{row.average_bid == null ? "—" : formatMoney(row.average_bid, row.currency)}</td>
-                </tr>
-              ))}</tbody>
-            </table>
+      <div className="analytics-grid">
+        <section className="analytics-card">
+          <h2>Структура закупок</h2>
+          <h3>По категориям</h3>
+          {(data.procurement_category_breakdown || []).map((row) => (
+            <div className="analytics-status-row" key={row.category}>
+              <span>{{ goods: "Товары", work: "Работы", service: "Услуги", unknown: "Не определено" }[row.category] || row.category}</span>
+              <strong>{row.count}</strong>
+            </div>
+          ))}
+          <h3>По направлениям</h3>
+          {(data.procurement_direction_breakdown || []).map((row) => (
+            <div className="analytics-status-row" key={row.direction}>
+              <span>{{ equipment: "Оборудование", materials: "Материалы", construction: "Строительно-монтажные работы", services: "Услуги", unknown: "Не определено" }[row.direction] || row.direction}</span>
+              <strong>{row.count}</strong>
+            </div>
+          ))}
+        </section>
+
+        <section className="analytics-card">
+          <h2>Конкуренты по участию в ваших закупках</h2>
+          <p className="page__hint">Можно ограничить выборку родительским или полным кодом ОКПД2. Статистика рассчитывается по участникам, раскрытым в протоколах.</p>
+          <div className="analytics-filter">
+            <input
+              value={competitorPrefix}
+              onChange={(event) => setCompetitorPrefix(event.target.value)}
+              placeholder="Префикс ОКПД2, например 28.13"
+            />
+            <button type="button" onClick={loadCompetitors} disabled={competitorLoading}>
+              {competitorLoading ? "Загрузка…" : "Применить"}
+            </button>
           </div>
-        ) : <p className="page__hint">Пока нет достаточных данных о конкурентах в протоколах закупок на вашей доске.</p>}
-      </section>
+          {competitorError && <p className="page__hint">{competitorError}</p>}
+          {competitorLoading ? <p className="page__hint">Загрузка статистики конкурентов…</p>
+            : competitorData?.competitors?.length ? (
+              <div className="analytics-table-wrap">
+                <table className="analytics-table">
+                  <thead><tr><th>Организация</th><th>Участий</th><th>Побед</th><th>Проигрышей</th><th>Средняя цена</th><th>Среднее снижение</th></tr></thead>
+                  <tbody>{competitorData.competitors.map((row) => (
+                    <tr key={row.inn || row.name}>
+                      <td><strong>{row.name}</strong><small>ИНН {row.inn || "не указан"}</small></td>
+                      <td>{row.participations}</td>
+                      <td>{row.wins}</td>
+                      <td>{row.losses}</td>
+                      <td>{row.average_bid == null ? "—" : formatMoney(row.average_bid, row.currency)}</td>
+                      <td>{row.average_reduction_percent == null ? "—" : `${row.average_reduction_percent.toFixed(1)}%`}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            ) : <p className="page__hint">Нет раскрытых данных о конкурентах по выбранному ОКПД2.</p>}
+        </section>
+      </div>
+
+      {customerLoading && <section className="analytics-card"><p>Загрузка истории заказчика…</p></section>}
+      {customerDetail && (
+        <section className="analytics-card">
+          <div className="analytics-customer-header">
+            <div>
+              <h2>{customerDetail.customer.name}</h2>
+              <p className="page__hint">ИНН {customerDetail.customer.inn || "не указан"} · {customerDetail.customer.region || "Регион не указан"}</p>
+            </div>
+            <button type="button" onClick={() => setCustomerDetail(null)}>Закрыть</button>
+          </div>
+          <div className="analytics-kpis">
+            <div className="analytics-kpi"><span>Всего закупок</span><strong>{customerDetail.summary.tenders_count}</strong></div>
+            <div className="analytics-kpi"><span>Среднее снижение</span><strong>{customerDetail.summary.average_reduction_percent == null ? "—" : `${customerDetail.summary.average_reduction_percent.toFixed(1)}%`}</strong></div>
+            <div className="analytics-kpi"><span>Несостоявшихся</span><strong>{customerDetail.summary.failed_count}</strong></div>
+          </div>
+          <h3>История закупок по годам</h3>
+          {customerDetail.history_by_year?.length ? (
+            <div className="analytics-table-wrap">
+              <table className="analytics-table">
+                <thead><tr><th>Год</th><th>Закупок</th><th>Сумма НМЦК</th></tr></thead>
+                <tbody>{customerDetail.history_by_year.map((row) => (
+                  <tr key={`${row.year}-${row.currency}`}><td>{row.year}</td><td>{row.tenders_count}</td><td>{formatMoney(row.nmck_total, row.currency)}</td></tr>
+                ))}</tbody>
+              </table>
+            </div>
+          ) : <p className="page__hint">В датах процедур нет данных для построения истории по годам.</p>}
+          <h3>Чаще всего выигрывают</h3>
+          {customerDetail.top_winners.length ? customerDetail.top_winners.map((winner) => (
+            <div className="analytics-status-row" key={winner.id}>
+              <span>{winner.name} · ИНН {winner.inn || "не указан"}</span><strong>{winner.wins}</strong>
+            </div>
+          )) : <p className="page__hint">Данные о победителях в протоколах не раскрыты.</p>}
+        </section>
+      )}
     </div>
   );
 }

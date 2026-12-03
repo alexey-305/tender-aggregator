@@ -144,6 +144,7 @@ export const api = {
 
   getAnalytics: () => request("/analytics/overview"),
   getCustomerAnalytics: (id) => request(`/analytics/customers/${id}`),
+  getCompetitorAnalytics: (okpd2Prefix = "") => request(`/analytics/competitors${okpd2Prefix ? `?okpd2_prefix=${encodeURIComponent(okpd2Prefix)}` : ""}`),
   listNotifications: (unreadOnly = false) => request(`/notifications${unreadOnly ? "?unread_only=true" : ""}`),
   getUnreadNotificationCount: () => request("/notifications/unread-count"),
   markNotificationRead: (id) => request(`/notifications/${id}/read`, { method: "PATCH" }),
