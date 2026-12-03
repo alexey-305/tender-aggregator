@@ -633,6 +633,7 @@ function TenderAIAnalysis({ tenderId, documents }) {
     ["risks", "Риски"],
     ["key_dates", "Сроки и даты"],
     ["security", "Обеспечение"],
+    ["financial_conditions", "Финансовые условия"],
   ];
 
   return (

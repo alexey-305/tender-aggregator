@@ -52,8 +52,10 @@ TRACKED_FIELDS = (
     "procedure_type", "procedure_date", "results_date", "okpd2",
     "delivery_address", "delivery_region", "participant_requirements", "advantages",
     "bid_security_amount", "contract_security_amount", "bid_security_required",
-    "contract_security_required", "advance_percent", "sme_only", "national_regime",
-    "payment_terms", "source_url",
+    "contract_security_required", "independent_guarantee_required",
+    "bid_security_form", "contract_security_form",
+    "bid_security_percent", "contract_security_percent",
+    "advance_percent", "sme_only", "national_regime", "payment_terms", "source_url",
 )
 
 

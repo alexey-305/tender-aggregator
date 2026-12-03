@@ -78,7 +78,13 @@ INDEX_MAPPING = {
             "sme_only": {"type": "boolean"},
             "bid_security_required": {"type": "boolean"},
             "contract_security_required": {"type": "boolean"},
+            "independent_guarantee_required": {"type": "boolean"},
             "advance_percent": {"type": "double"},
+            "bid_security_percent": {"type": "double"},
+            "contract_security_percent": {"type": "double"},
+            "payment_terms": {"type": "text", "analyzer": "ru_text"},
+            "bid_security_form": {"type": "text", "analyzer": "ru_text"},
+            "contract_security_form": {"type": "text", "analyzer": "ru_text"},
             "national_regime": {"type": "keyword"},
         }
     },
@@ -191,7 +197,13 @@ async def index_tender(
                 "sme_only": tender.sme_only,
                 "bid_security_required": tender.bid_security_required,
                 "contract_security_required": tender.contract_security_required,
+                "independent_guarantee_required": tender.independent_guarantee_required,
                 "advance_percent": float(tender.advance_percent) if tender.advance_percent is not None else None,
+                "bid_security_percent": float(tender.bid_security_percent) if tender.bid_security_percent is not None else None,
+                "contract_security_percent": float(tender.contract_security_percent) if tender.contract_security_percent is not None else None,
+                "payment_terms": tender.payment_terms,
+                "bid_security_form": tender.bid_security_form,
+                "contract_security_form": tender.contract_security_form,
                 "national_regime": tender.national_regime or [],
                 "okpd2": tender.okpd2,
                 "nmck": float(tender.nmck) if tender.nmck is not None else None,
@@ -330,7 +342,10 @@ async def search_template_ids(filters: dict[str, Any], *, limit: int = 10000) ->
         return []
 
     mode = filters.get("match_mode", "any")
-    fields = ["title^3", "subject^2", "customer_name", "documents_text"]
+    fields = [
+        "title^3", "subject^2", "customer_name", "documents_text",
+        "payment_terms", "bid_security_form", "contract_security_form",
+    ]
     must = []
     should = []
     for term in terms:
@@ -376,6 +391,7 @@ async def search_template_ids(filters: dict[str, Any], *, limit: int = 10000) ->
         ("sme_only", "sme_only"),
         ("bid_security", "bid_security_required"),
         ("contract_security", "contract_security_required"),
+        ("independent_guarantee", "independent_guarantee_required"),
     ):
         value = filters.get(key)
         if key == "sme_only" and value is not None:
@@ -386,7 +402,7 @@ async def search_template_ids(filters: dict[str, Any], *, limit: int = 10000) ->
             boolean.setdefault("filter", []).append({"term": {field: False}})
     if filters.get("advance_percent_min") is not None:
         boolean.setdefault("filter", []).append({"range": {"advance_percent": {"gte": filters["advance_percent_min"]}}})
-    for key, field in (("delivery_regions", "delivery_region"), ("national_regime", "national_regime")):
+    for key, field in (("national_regime", "national_regime"),):
         values = filters.get(key)
         if values:
             if isinstance(values, str):

@@ -210,6 +210,7 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
     for filter_name, column in (
         ("bid_security", Tender.bid_security_required),
         ("contract_security", Tender.contract_security_required),
+        ("independent_guarantee", Tender.independent_guarantee_required),
     ):
         mode = filters.get(filter_name, "any")
         if mode == "has":
@@ -221,6 +222,23 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
     advance_percent_min = filters.get("advance_percent_min")
     if advance_percent_min is not None:
         stmt = stmt.where(Tender.advance_percent.is_not(None), Tender.advance_percent >= advance_percent_min)
+
+    bid_security_percent_min = filters.get("bid_security_percent_min")
+    if bid_security_percent_min is not None:
+        stmt = stmt.where(Tender.bid_security_percent.is_not(None), Tender.bid_security_percent >= bid_security_percent_min)
+    contract_security_percent_min = filters.get("contract_security_percent_min")
+    if contract_security_percent_min is not None:
+        stmt = stmt.where(Tender.contract_security_percent.is_not(None), Tender.contract_security_percent >= contract_security_percent_min)
+
+    payment_terms_contains = filters.get("payment_terms_contains")
+    if payment_terms_contains:
+        stmt = stmt.where(Tender.payment_terms.ilike(f"%{payment_terms_contains}%"))
+    security_form_contains = filters.get("security_form_contains")
+    if security_form_contains:
+        stmt = stmt.where(or_(
+            Tender.bid_security_form.ilike(f"%{security_form_contains}%"),
+            Tender.contract_security_form.ilike(f"%{security_form_contains}%"),
+        ))
 
     national_regimes = filters.get("national_regime") or []
     if isinstance(national_regimes, str):
@@ -371,7 +389,13 @@ async def run_template_monitoring(session: AsyncSession, template: SearchTemplat
                     "results_date": "дата подведения итогов",
                     "contract_security_amount": "обеспечение контракта",
                     "bid_security_amount": "обеспечение заявки",
+                    "independent_guarantee_required": "независимая гарантия",
+                    "bid_security_form": "форма обеспечения заявки",
+                    "contract_security_form": "форма обеспечения контракта",
+                    "payment_terms": "условия оплаты",
                     "advance_percent": "аванс",
+                    "bid_security_percent": "процент обеспечения заявки",
+                    "contract_security_percent": "процент обеспечения контракта",
                     "delivery_address": "место поставки",
                     "delivery_region": "регион поставки",
                     "document": "документация",

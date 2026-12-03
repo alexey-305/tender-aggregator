@@ -382,3 +382,28 @@ async def test_submission_deadline_custom_date_range_includes_whole_end_day(db_s
     assert str(a.id) in ids
     assert str(b.id) in ids
     assert str(c.id) not in ids
+
+
+
+@pytest.mark.asyncio
+async def test_security_percentage_filters_exclude_unknown_values(db_session):
+    high_bid = await _make_tender(
+        db_session, registry_number="TEST-KEYS-SEC-PCT-01", bid_security_percent=5,
+    )
+    low_bid = await _make_tender(
+        db_session, registry_number="TEST-KEYS-SEC-PCT-02", bid_security_percent=1,
+    )
+    unknown_bid = await _make_tender(
+        db_session, registry_number="TEST-KEYS-SEC-PCT-03", bid_security_percent=None,
+    )
+    high_contract = await _make_tender(
+        db_session, registry_number="TEST-KEYS-SEC-PCT-04", contract_security_percent=10,
+    )
+    await db_session.commit()
+
+    bid_ids = await _run(db_session, {"bid_security_percent_min": 3})
+    contract_ids = await _run(db_session, {"contract_security_percent_min": 8})
+    assert str(high_bid.id) in bid_ids
+    assert str(low_bid.id) not in bid_ids
+    assert str(unknown_bid.id) not in bid_ids
+    assert str(high_contract.id) in contract_ids

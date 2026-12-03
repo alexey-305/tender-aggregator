@@ -64,6 +64,16 @@ REPORT_SYSTEM_PROMPT = """\
   "security": [
     {"text": "требование по обеспечению заявки/контракта (сумма, форма)",
      "source_document_id": "<uuid документа>", "quote": "цитата"}
+  ],
+  "financial_conditions": [
+    {"type": "advance | bid_security | contract_security | independent_guarantee | payment_terms",
+     "text": "условие своими словами",
+     "percent": 30.0,
+     "amount": 10000.0,
+     "required": true,
+     "form": "независимая гарантия или денежные средства",
+     "source_document_id": "<uuid документа>",
+     "quote": "дословная цитата"}
   ]
 }
 
@@ -161,7 +171,7 @@ def _build_documents_context(documents: list[TenderDocument], max_chars: int) ->
     return "\n\n".join(blocks)
 
 
-def _parse_report_json(raw_text: str, known_document_ids: set[uuid.UUID]) -> dict[str, Any]:
+def _parse_report_json(raw_text: str, known_documents: dict[uuid.UUID, str]) -> dict[str, Any]:
     stripped = raw_text.strip()
     if stripped.startswith("```"):
         # Модели иногда всё равно оборачивают в markdown-код, несмотря на
@@ -179,12 +189,12 @@ def _parse_report_json(raw_text: str, known_document_ids: set[uuid.UUID]) -> dic
     if not isinstance(data, dict):
         raise AIAnalysisError(f"Ожидался JSON-объект, получено: {type(data).__name__}")
 
-    required_keys = {"summary", "requirements", "risks", "key_dates", "security"}
+    required_keys = {"summary", "requirements", "risks", "key_dates", "security", "financial_conditions"}
     missing = required_keys - data.keys()
     if missing:
         raise AIAnalysisError(f"В ответе модели отсутствуют обязательные поля: {sorted(missing)}")
 
-    for category in ("requirements", "risks", "key_dates", "security"):
+    for category in ("requirements", "risks", "key_dates", "security", "financial_conditions"):
         items = data[category]
         if not isinstance(items, list):
             raise AIAnalysisError(f"Поле '{category}' должно быть списком, получено: {type(items).__name__}")
@@ -197,11 +207,34 @@ def _parse_report_json(raw_text: str, known_document_ids: set[uuid.UUID]) -> dic
                 raise AIAnalysisError(
                     f"source_document_id не является UUID в '{category}': {item['source_document_id']!r}"
                 ) from exc
-            if doc_id not in known_document_ids:
+            if doc_id not in known_documents:
                 raise AIAnalysisError(
                     f"Элемент в '{category}' ссылается на документ {doc_id}, не входящий в переданные "
                     "модели документы этой закупки — это либо выдумка модели, либо баг разбора"
                 )
+            quote = item.get("quote")
+            if not isinstance(quote, str) or not quote.strip():
+                raise AIAnalysisError(f"Элемент в '{category}' не содержит подтверждающую цитату")
+            normalize = lambda value: " ".join(value.casefold().split())
+            if normalize(quote) not in normalize(known_documents[doc_id]):
+                raise AIAnalysisError(
+                    f"Цитата элемента в '{category}' не найдена в исходном документе {doc_id}: {quote[:160]!r}"
+                )
+            if category == "financial_conditions":
+                allowed_types = {"advance", "bid_security", "contract_security", "independent_guarantee", "payment_terms"}
+                if item.get("type") not in allowed_types:
+                    raise AIAnalysisError(f"Неизвестный тип financial_conditions: {item.get('type')!r}")
+                if item.get("required") is not None and not isinstance(item.get("required"), bool):
+                    raise AIAnalysisError("Поле required в financial_conditions должно быть boolean или null")
+                for numeric_key in ("percent", "amount"):
+                    value = item.get(numeric_key)
+                    if value is not None:
+                        try:
+                            number = float(value)
+                        except (TypeError, ValueError) as exc:
+                            raise AIAnalysisError(f"Поле {numeric_key} должно быть числом") from exc
+                        if number < 0 or (numeric_key == "percent" and number > 100):
+                            raise AIAnalysisError(f"Недопустимое значение {numeric_key}: {value!r}")
 
     return data
 
@@ -233,7 +266,7 @@ async def generate_ai_report(
 
     settings = get_settings()
     context = _build_documents_context(documents, settings.ai_max_context_chars)
-    known_document_ids = {doc.id for doc in documents}
+    known_documents = {doc.id: (doc.extracted_text or "") for doc in documents}
 
     ai_client = client or get_ai_client()
     user_message = (
@@ -243,7 +276,49 @@ async def generate_ai_report(
         system=REPORT_SYSTEM_PROMPT,
         messages=[{"role": "user", "content": user_message}],
     )
-    structured_result = _parse_report_json(reply.text, known_document_ids)
+    structured_result = _parse_report_json(reply.text, known_documents)
+
+    financial_fields = {}
+    for item in structured_result.get("financial_conditions", []):
+        condition_type = item.get("type")
+        if condition_type == "advance" and item.get("percent") is not None:
+            financial_fields["advance_percent"] = float(item["percent"])
+        elif condition_type == "bid_security":
+            if item.get("required") is not None:
+                financial_fields["bid_security_required"] = item["required"]
+            if item.get("amount") is not None:
+                financial_fields["bid_security_amount"] = float(item["amount"])
+            if item.get("percent") is not None:
+                financial_fields["bid_security_percent"] = float(item["percent"])
+            if item.get("form"):
+                financial_fields["bid_security_form"] = item["form"]
+        elif condition_type == "contract_security":
+            if item.get("required") is not None:
+                financial_fields["contract_security_required"] = item["required"]
+            if item.get("amount") is not None:
+                financial_fields["contract_security_amount"] = float(item["amount"])
+            if item.get("percent") is not None:
+                financial_fields["contract_security_percent"] = float(item["percent"])
+            if item.get("form"):
+                financial_fields["contract_security_form"] = item["form"]
+        elif condition_type == "independent_guarantee" and item.get("required") is not None:
+            financial_fields["independent_guarantee_required"] = item["required"]
+        elif condition_type == "payment_terms" and item.get("text"):
+            financial_fields["payment_terms"] = item["text"]
+
+    if financial_fields:
+        from app.models import ChangeKind, TenderChange
+        for field, value in financial_fields.items():
+            old_value = getattr(tender, field)
+            if old_value != value:
+                setattr(tender, field, value)
+                session.add(TenderChange(
+                    tender_id=tender.id,
+                    kind=ChangeKind.FIELD_UPDATED,
+                    field_name=field,
+                    old_value=str(old_value) if old_value is not None else None,
+                    new_value=str(value),
+                ))
 
     report = AIReport(
         tender_id=tender_id,

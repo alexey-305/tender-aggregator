@@ -670,11 +670,13 @@ class EisConnector(BaseConnector):
         # в реальном образце не найдено вообще — честно оставляем None, а не
         # копируем значение обеспечения исполнения контракта.
         contract_security_amount = None
+        contract_security_percent = None
         contract_security_required = None
         guarantee_percent_raw = data.get("contract_guarantee_percent")
         if guarantee_percent_raw not in (None, ""):
             try:
                 guarantee_percent = float(guarantee_percent_raw)
+                contract_security_percent = guarantee_percent
                 contract_security_required = guarantee_percent > 0
                 if nmck is not None:
                     contract_security_amount = round(nmck * guarantee_percent / 100, 2)
@@ -708,6 +710,7 @@ class EisConnector(BaseConnector):
             "platform_url": data.get("platform_url"),
             "bid_security_amount": None,
             "contract_security_amount": contract_security_amount,
+            "contract_security_percent": contract_security_percent,
         }
 
     async def fetch_protocols(self, *, since: datetime | None = None) -> list[dict]:

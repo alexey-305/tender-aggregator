@@ -242,8 +242,13 @@ class TenderOut(TenderBase):
     advantages: str | None = None
     bid_security_amount: float | None = None
     contract_security_amount: float | None = None
+    bid_security_percent: float | None = None
+    contract_security_percent: float | None = None
     bid_security_required: bool | None = None
     contract_security_required: bool | None = None
+    independent_guarantee_required: bool | None = None
+    bid_security_form: str | None = None
+    contract_security_form: str | None = None
     advance_percent: float | None = None
     sme_only: bool | None = None
     national_regime: list[str] | None = None

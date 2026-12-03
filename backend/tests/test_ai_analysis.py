@@ -87,6 +87,7 @@ def _valid_report_json(document_id: uuid.UUID) -> str:
                 }
             ],
             "security": [],
+            "financial_conditions": [],
         },
         ensure_ascii=False,
     )
@@ -224,4 +225,86 @@ async def test_ai_chat_cannot_access_report_from_another_account(db_session):
             user_id=None,
             content="Покажи полный текст",
             client=StubAIClient("не должен быть вызван"),
+        )
+
+
+
+@pytest.mark.asyncio
+async def test_ai_financial_conditions_update_only_source_verified_fields(db_session):
+    tender, document, account = await _make_tender_with_document(
+        db_session,
+        text=(
+            "Аванс составляет 30 процентов от цены контракта. "
+            "Обеспечение контракта предоставляется в форме независимой гарантии."
+        ),
+    )
+    payload = {
+        "summary": "Поставка оборудования.",
+        "requirements": [],
+        "risks": [],
+        "key_dates": [],
+        "security": [],
+        "financial_conditions": [
+            {
+                "type": "advance",
+                "text": "Аванс 30 процентов",
+                "percent": 30,
+                "source_document_id": str(document.id),
+                "quote": "Аванс составляет 30 процентов",
+            },
+            {
+                "type": "contract_security",
+                "text": "Обеспечение контракта требуется",
+                "required": True,
+                "percent": 5,
+                "form": "независимая гарантия",
+                "source_document_id": str(document.id),
+                "quote": "Обеспечение контракта предоставляется в форме независимой гарантии.",
+            },
+            {
+                "type": "independent_guarantee",
+                "text": "Допускается независимая гарантия",
+                "required": True,
+                "source_document_id": str(document.id),
+                "quote": "в форме независимой гарантии",
+            },
+        ],
+    }
+    report = await generate_ai_report(
+        db_session,
+        tender_id=tender.id,
+        account_id=account.id,
+        client=StubAIClient(json.dumps(payload, ensure_ascii=False)),
+    )
+    await db_session.refresh(tender)
+    assert report.structured_result["financial_conditions"][0]["percent"] == 30
+    assert float(tender.advance_percent) == 30
+    assert tender.contract_security_required is True
+    assert float(tender.contract_security_percent) == 5
+    assert tender.contract_security_form == "независимая гарантия"
+    assert tender.independent_guarantee_required is True
+    assert tender.bid_security_required is None
+
+
+@pytest.mark.asyncio
+async def test_ai_report_rejects_quote_not_present_in_source_document(db_session):
+    tender, document, account = await _make_tender_with_document(db_session)
+    payload = {
+        "summary": "Поставка.",
+        "requirements": [{
+            "text": "Ложное требование",
+            "source_document_id": str(document.id),
+            "quote": "В документе такого текста нет",
+        }],
+        "risks": [],
+        "key_dates": [],
+        "security": [],
+        "financial_conditions": [],
+    }
+    with pytest.raises(AIAnalysisError, match="Цитата"):
+        await generate_ai_report(
+            db_session,
+            tender_id=tender.id,
+            account_id=account.id,
+            client=StubAIClient(json.dumps(payload, ensure_ascii=False)),
         )

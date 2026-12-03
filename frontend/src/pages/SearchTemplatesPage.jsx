@@ -37,17 +37,25 @@ const EMPTY_FORM = {
   include_terms: "",
   exclude_terms: "",
   match_mode: "any",
-  laws: ["44-ФЗ", "223-ФЗ"],
+  laws: ["44-ФЗ", "223-ФЗ", "615-ПП", "коммерческая", "малая закупка"],
+  procedure_types: [],
   regions: "",
   okpd2_codes: "",
   customer_inns: "",
   delivery_regions: "",
   submission_deadline_days: "",
+  submission_deadline_from: "",
+  submission_deadline_to: "",
   sme_only: "",
   bid_security: "any",
   contract_security: "any",
+  independent_guarantee: "any",
   advance_percent_min: "",
-  national_regime: "",
+  bid_security_percent_min: "",
+  contract_security_percent_min: "",
+  payment_terms_contains: "",
+  security_form_contains: "",
+  national_regime: [],
 };
 
 // Реальный баг (2026-12-03, правки пользователя "больше полей для фильтра в
@@ -81,8 +89,15 @@ function buildFilters(form) {
   if (form.sme_only !== "") filters.sme_only = form.sme_only === "true";
   if (form.bid_security !== "any") filters.bid_security = form.bid_security;
   if (form.contract_security !== "any") filters.contract_security = form.contract_security;
+  if (form.independent_guarantee !== "any") filters.independent_guarantee = form.independent_guarantee;
   if (form.advance_percent_min !== "") filters.advance_percent_min = Number(form.advance_percent_min);
-  if (lines(form.national_regime).length) filters.national_regime = lines(form.national_regime);
+  if (form.bid_security_percent_min !== "") filters.bid_security_percent_min = Number(form.bid_security_percent_min);
+  if (form.contract_security_percent_min !== "") filters.contract_security_percent_min = Number(form.contract_security_percent_min);
+  if (form.payment_terms_contains.trim()) filters.payment_terms_contains = form.payment_terms_contains.trim();
+  if (form.security_form_contains.trim()) filters.security_form_contains = form.security_form_contains.trim();
+  if (form.submission_deadline_from) filters.submission_deadline_from = form.submission_deadline_from;
+  if (form.submission_deadline_to) filters.submission_deadline_to = form.submission_deadline_to;
+  if (form.national_regime.length) filters.national_regime = form.national_regime;
   if (form.law) filters.law = form.law;
   if (form.region.trim()) filters.region = form.region.trim();
   if (form.status) filters.status = form.status;
@@ -98,7 +113,7 @@ function buildFilters(form) {
 function describeFilters(filters) {
   if (!filters) return "";
   const parts = [];
-  parts.push(filters.law || "Любой закон");
+  parts.push(filters.laws?.length ? filters.laws.join(", ") : filters.law || "Любой закон");
   if (filters.region) parts.push(filters.region);
   if (filters.status) parts.push(STATUSES.find((s) => s.value === filters.status)?.label || filters.status);
   if (filters.min_nmck != null) parts.push(`от ${filters.min_nmck.toLocaleString("ru-RU")} ₽`);
@@ -108,6 +123,14 @@ function describeFilters(filters) {
     parts.push(PROCEDURE_TYPES.find((p) => p.value === filters.procedure_type)?.label || filters.procedure_type);
   }
   if (filters.customer) parts.push(`заказчик: ${filters.customer}`);
+  if (filters.procedure_types?.length) parts.push(filters.procedure_types.join(", "));
+  if (filters.customer_inns?.length) parts.push(`ИНН: ${filters.customer_inns.join(", ")}`);
+  if (filters.delivery_regions?.length) parts.push(`поставка: ${filters.delivery_regions.join(", ")}`);
+  if (filters.advance_percent_min != null) parts.push(`аванс от ${filters.advance_percent_min}%`);
+  if (filters.bid_security_percent_min != null) parts.push(`обеспечение заявки от ${filters.bid_security_percent_min}%`);
+  if (filters.contract_security_percent_min != null) parts.push(`обеспечение контракта от ${filters.contract_security_percent_min}%`);
+  if (filters.payment_terms_contains) parts.push(`оплата: ${filters.payment_terms_contains}`);
+  if (filters.independent_guarantee) parts.push(`независимая гарантия: ${filters.independent_guarantee}`);
   if (filters.active_only) parts.push("только активные");
   return parts.join(" · ");
 }
@@ -198,11 +221,18 @@ export default function SearchTemplatesPage() {
       customer_inns: (filters.customer_inns || []).join("\n"),
       delivery_regions: (filters.delivery_regions || []).join("\n"),
       submission_deadline_days: filters.submission_deadline_days ?? "",
+      submission_deadline_from: filters.submission_deadline_from || "",
+      submission_deadline_to: filters.submission_deadline_to || "",
       sme_only: filters.sme_only == null ? "" : String(filters.sme_only),
       bid_security: filters.bid_security || "any",
       contract_security: filters.contract_security || "any",
+      independent_guarantee: filters.independent_guarantee || "any",
       advance_percent_min: filters.advance_percent_min ?? "",
-      national_regime: (filters.national_regime || []).join("\n"),
+      bid_security_percent_min: filters.bid_security_percent_min ?? "",
+      contract_security_percent_min: filters.contract_security_percent_min ?? "",
+      payment_terms_contains: filters.payment_terms_contains || "",
+      security_form_contains: filters.security_form_contains || "",
+      national_regime: filters.national_regime || [],
       status: filters.status || "",
       min_nmck: filters.min_nmck ?? "",
       max_nmck: filters.max_nmck ?? "",
@@ -342,13 +372,44 @@ export default function SearchTemplatesPage() {
           <option value="has">Обеспечение контракта — есть</option>
           <option value="none">Обеспечение контракта — нет</option>
         </select>
+        <select value={form.independent_guarantee} onChange={set("independent_guarantee")}>
+          <option value="any">Независимая гарантия — не учитывать</option>
+          <option value="has">Независимая гарантия — требуется</option>
+          <option value="none">Независимая гарантия — не требуется</option>
+        </select>
+        <input type="number" min="0" max="100" step="0.1" placeholder="Обеспечение заявки от (%)" value={form.bid_security_percent_min} onChange={set("bid_security_percent_min")} />
+        <input type="number" min="0" max="100" step="0.1" placeholder="Обеспечение контракта от (%)" value={form.contract_security_percent_min} onChange={set("contract_security_percent_min")} />
+        <input type="text" placeholder="Условия оплаты содержат…" value={form.payment_terms_contains} onChange={set("payment_terms_contains")} />
+        <input type="text" placeholder="Форма обеспечения содержит…" value={form.security_form_contains} onChange={set("security_form_contains")} />
         <label className="saved-key-form__field">
           <span>Аванс от (%)</span>
           <input type="number" min="0" max="100" step="0.1" placeholder="Минимальный аванс" value={form.advance_percent_min} onChange={set("advance_percent_min")} />
           <small>Закупки с отсутствующими сведениями об авансе не считаются закупками с нулевым авансом.</small>
         </label>
         <small>При фильтрах обеспечения отсутствие сведений в источнике означает «неизвестно» и не попадает в варианты «Есть» или «Нет».</small>
-        <textarea placeholder={"Национальный режим: prohibition, restriction, preference, exception"} value={form.national_regime} onChange={set("national_regime")} rows={2} />
+        <div className="saved-key-form__field">
+          <span>Национальный режим</span>
+          {[
+            ["prohibition", "Запрет"],
+            ["restriction", "Ограничение"],
+            ["preference", "Преимущество"],
+            ["exception", "Исключение"],
+          ].map(([value, label]) => (
+            <label key={value} className="saved-key-form__checkbox">
+              <input
+                type="checkbox"
+                checked={form.national_regime.includes(value)}
+                onChange={(e) => setForm((prev) => ({
+                  ...prev,
+                  national_regime: e.target.checked
+                    ? [...prev.national_regime, value]
+                    : prev.national_regime.filter((item) => item !== value),
+                }))}
+              />
+              {label}
+            </label>
+          ))}
+        </div>
         <label className="saved-key-form__checkbox">
           <input type="checkbox" checked={form.active_only} onChange={set("active_only")} />
           Только активные
