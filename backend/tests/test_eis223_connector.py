@@ -370,6 +370,9 @@ def test_parse_223_notification_xml_extracts_lots():
     assert lot["okpd2"] == "26.20.40.111"
     assert lot["quantity"] == 5.0
     assert lot["unit"] == "Штука"
+    assert card.data["sme_only"] is True
+    assert card.data["delivery_region"] == "Саратовская   обл"
+    assert card.data["national_regime"] == ["restriction"]
 
 
 def test_guess_procedure_type_from_real_purchase_code_names():
@@ -426,10 +429,14 @@ def test_extract_tender_defaults_maps_to_real_tender_columns():
     assert defaults["procedure_type"] == ProcedureType.SINGLE_SUPPLIER
     assert defaults["region"] == "САРАТОВСКАЯ ОБЛАСТЬ"
     assert defaults["okpd2"] == "26.20.40.111"
+    assert defaults["sme_only"] is True
+    assert defaults["participant_requirements"] == "Только субъекты МСП"
+    assert defaults["national_regime"] == ["restriction"]
+    assert defaults["delivery_region"] == "Саратовская   обл"
     assert defaults["contact_person"] == "КУКУШКИН М. А."
     assert defaults["contact_phone"] == "+7 (8453) 568366"
     assert defaults["contact_email"] == "promeco-engels@yandex.ru"
-    assert "participant_requirements" not in defaults
+    assert defaults["participant_requirements"] == "Только субъекты МСП"
     assert defaults["platform_name"] == "РТС-тендер"
     assert defaults["platform_url"] == "www.rts-tender.ru"
     assert defaults["source_url"] == (

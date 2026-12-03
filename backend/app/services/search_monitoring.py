@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import Select, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +30,7 @@ from app.models import (
     Organization,
     ProcedureType,
     SearchTemplate,
+    TenderLot,
     Tender,
     TenderLaw,
     TenderStatus,
@@ -102,7 +103,21 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
 
     regions = filters.get("regions") or ([filters["region"]] if filters.get("region") else [])
     if regions:
-        stmt = stmt.where(Tender.region.in_(regions))
+        stmt = stmt.where(or_(*[Tender.region.ilike(f"%{value}%") for value in regions]))
+
+    delivery_regions = filters.get("delivery_regions") or []
+    if isinstance(delivery_regions, str):
+        delivery_regions = [delivery_regions]
+    if delivery_regions:
+        stmt = stmt.where(or_(*[Tender.delivery_region.ilike(f"%{value}%") for value in delivery_regions]))
+
+    customer_inns = filters.get("customer_inns") or []
+    if isinstance(customer_inns, str):
+        customer_inns = [customer_inns]
+    customer_inns = [str(value).strip() for value in customer_inns if str(value).strip()]
+    if customer_inns:
+        customer_ids = select(Organization.id).where(Organization.inn.in_(customer_inns))
+        stmt = stmt.where(Tender.customer_id.in_(customer_ids))
 
     min_nmck = filters.get("min_nmck")
     if min_nmck is not None:
@@ -119,9 +134,19 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
     # ОКПД2 — классический критерий "ключа" на рынке (аналогично Тендерплан/
     # Сельдон): код задаётся префиксом группы (например "26" или "26.20"), а
     # не точным совпадением, поэтому ILIKE "26%", а не точное равенство.
+    okpd2_codes = filters.get("okpd2_codes") or []
+    if isinstance(okpd2_codes, str):
+        okpd2_codes = [okpd2_codes]
+    okpd2_codes = [str(value).strip() for value in okpd2_codes if str(value).strip()]
     okpd2 = filters.get("okpd2")
-    if okpd2:
-        stmt = stmt.where(Tender.okpd2.ilike(f"{okpd2}%"))
+    if okpd2 and not okpd2_codes:
+        okpd2_codes = [str(okpd2).strip()]
+    if okpd2_codes:
+        code_conditions = [Tender.okpd2.ilike(f"{code}%") for code in okpd2_codes]
+        lot_match = select(TenderLot.tender_id).where(
+            or_(*[TenderLot.okpd2.ilike(f"{code}%") for code in okpd2_codes])
+        )
+        stmt = stmt.where(or_(*code_conditions, Tender.id.in_(lot_match)))
 
     procedure_types = filters.get("procedure_types") or ([filters["procedure_type"]] if filters.get("procedure_type") else [])
     if procedure_types:
@@ -133,12 +158,37 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
 
     deadline_days = filters.get("submission_deadline_days")
     if deadline_days is not None:
-        from datetime import timedelta
-        now = datetime.now(timezone.utc)
+        # Presets are calendar days in Moscow time, not rolling 24-hour windows.
+        moscow_tz = timezone(timedelta(hours=3))
+        today_start = datetime.now(moscow_tz).replace(hour=0, minute=0, second=0, microsecond=0)
+        end_exclusive = today_start + timedelta(days=int(deadline_days) + 1)
         stmt = stmt.where(
             Tender.submission_end_date.is_not(None),
-            Tender.submission_end_date >= now,
-            Tender.submission_end_date <= now + timedelta(days=int(deadline_days)),
+            Tender.submission_end_date >= today_start.astimezone(timezone.utc),
+            Tender.submission_end_date < end_exclusive.astimezone(timezone.utc),
+        )
+
+    deadline_from = filters.get("submission_deadline_from")
+    deadline_to = filters.get("submission_deadline_to")
+    moscow_tz = timezone(timedelta(hours=3))
+
+    def _deadline_bound(value: object, *, upper: bool = False) -> tuple[datetime, bool]:
+        raw = str(value)
+        parsed = datetime.fromisoformat(raw)
+        date_only = len(raw) == 10
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=moscow_tz)
+        if upper and date_only:
+            return parsed + timedelta(days=1), True
+        return parsed, False
+
+    if deadline_from:
+        bound, _ = _deadline_bound(deadline_from)
+        stmt = stmt.where(Tender.submission_end_date >= bound)
+    if deadline_to:
+        bound, exclusive = _deadline_bound(deadline_to, upper=True)
+        stmt = stmt.where(
+            Tender.submission_end_date < bound if exclusive else Tender.submission_end_date <= bound
         )
 
     customer = filters.get("customer")
@@ -149,6 +199,43 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
         else:
             customer_match = select(Organization.id).where(Organization.name.ilike(f"%{customer}%"))
         stmt = stmt.where(Tender.customer_id.in_(customer_match))
+
+    sme_only = filters.get("sme_only")
+    if sme_only is not None:
+        stmt = stmt.where(Tender.sme_only.is_(bool(sme_only)))
+
+    for filter_name, column in (
+        ("bid_security", Tender.bid_security_required),
+        ("contract_security", Tender.contract_security_required),
+    ):
+        mode = filters.get(filter_name, "any")
+        if mode == "has":
+            stmt = stmt.where(column.is_(True))
+        elif mode == "none":
+            # NULL means source data is absent/unknown, not "no security".
+            stmt = stmt.where(column.is_(False))
+
+    advance_percent_min = filters.get("advance_percent_min")
+    if advance_percent_min is not None:
+        stmt = stmt.where(Tender.advance_percent.is_not(None), Tender.advance_percent >= advance_percent_min)
+
+    national_regimes = filters.get("national_regime") or []
+    if isinstance(national_regimes, str):
+        national_regimes = [national_regimes]
+    if national_regimes:
+        from sqlalchemy import cast
+        from sqlalchemy import Text as SQLText
+        stmt = stmt.where(or_(*[
+            cast(Tender.national_regime, SQLText).ilike(f'%"{value}"%')
+            for value in national_regimes
+        ]))
+
+    deadline_from = filters.get("submission_deadline_from")
+    deadline_to = filters.get("submission_deadline_to")
+    if deadline_from:
+        stmt = stmt.where(Tender.submission_end_date >= datetime.fromisoformat(str(deadline_from)))
+    if deadline_to:
+        stmt = stmt.where(Tender.submission_end_date <= datetime.fromisoformat(str(deadline_to)))
 
     if filters.get("active_only"):
         now = datetime.now(timezone.utc)

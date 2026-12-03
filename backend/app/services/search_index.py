@@ -74,6 +74,12 @@ INDEX_MAPPING = {
             "okpd2": {"type": "keyword"},
             "nmck": {"type": "double"},
             "submission_end_date": {"type": "date"},
+            "delivery_region": {"type": "keyword"},
+            "sme_only": {"type": "boolean"},
+            "bid_security_required": {"type": "boolean"},
+            "contract_security_required": {"type": "boolean"},
+            "advance_percent": {"type": "double"},
+            "national_regime": {"type": "keyword"},
         }
     },
 }
@@ -139,6 +145,10 @@ async def ensure_index() -> None:
         exists = await client.indices.exists(index=INDEX_NAME)
         if not exists:
             await client.indices.create(index=INDEX_NAME, body=INDEX_MAPPING)
+        else:
+            # Existing installations must receive additive mappings too;
+            # merely changing INDEX_MAPPING does not alter a live index.
+            await client.indices.put_mapping(index=INDEX_NAME, body=INDEX_MAPPING["mappings"])
     except _TRANSPORT_ERRORS as exc:
         raise IndexUnavailableError(f"OpenSearch недоступен: {exc}") from exc
     finally:
@@ -177,6 +187,12 @@ async def index_tender(
                 "status": tender.status.value if tender.status else None,
                 "procedure_type": tender.procedure_type.value if tender.procedure_type else None,
                 "region": tender.region,
+                "delivery_region": tender.delivery_region,
+                "sme_only": tender.sme_only,
+                "bid_security_required": tender.bid_security_required,
+                "contract_security_required": tender.contract_security_required,
+                "advance_percent": float(tender.advance_percent) if tender.advance_percent is not None else None,
+                "national_regime": tender.national_regime or [],
                 "okpd2": tender.okpd2,
                 "nmck": float(tender.nmck) if tender.nmck is not None else None,
                 "submission_end_date": tender.submission_end_date.isoformat()
@@ -282,6 +298,24 @@ async def search_tenders(
     }
 
 
+_SEARCH_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "насосное оборудование": ("насосы", "насосная станция"),
+    "насосы": ("насосное оборудование", "насосная станция"),
+    "капитальный ремонт": ("капремонт",),
+    "капремонт": ("капитальный ремонт",),
+    "оргтехника": ("офисная техника",),
+    "офисная техника": ("оргтехника",),
+    "ноутбук": ("портативный компьютер",),
+    "автомобиль": ("авто",),
+}
+
+
+def expand_search_term(term: str) -> list[str]:
+    """Небольшой контролируемый словарь русских синонимов без широкого fuzzy-расширения."""
+    normalized = " ".join(term.lower().split())
+    return list(dict.fromkeys([term, *_SEARCH_SYNONYMS.get(normalized, ())]))
+
+
 async def search_template_ids(filters: dict[str, Any], *, limit: int = 10000) -> list[str]:
     """Return matching tender IDs using the shared full-text index, including OCR text."""
     raw_terms = filters.get("include_terms") or filters.get("keywords") or []
@@ -303,7 +337,17 @@ async def search_template_ids(filters: dict[str, Any], *, limit: int = 10000) ->
         if mode == "phrase":
             clause = {"multi_match": {"query": term, "type": "phrase", "fields": fields}}
         else:
-            clause = {"multi_match": {"query": term, "fields": fields, "operator": "and" if mode == "all" else "or", "fuzziness": "AUTO"}}
+            variants = expand_search_term(term)
+            variant_clauses = [
+                {"multi_match": {"query": variant, "fields": fields, "operator": "and", "fuzziness": "AUTO"}}
+                for variant in variants
+            ]
+            clause = {
+                "bool": {
+                    "should": variant_clauses,
+                    "minimum_should_match": 1,
+                }
+            }
         (must if mode in ("all", "phrase") else should).append(clause)
 
     must_not = []
@@ -318,7 +362,7 @@ async def search_template_ids(filters: dict[str, Any], *, limit: int = 10000) ->
     boolean = {"must": must or ([{"bool": {"should": should, "minimum_should_match": 1}}] if should else [{"match_all": {}}])}
     if must_not:
         boolean["must_not"] = must_not
-    for field, key in (("law", "laws"), ("region", "regions"), ("status", "statuses"), ("procedure_type", "procedure_types")):
+    for field, key in (("law", "laws"), ("status", "statuses"), ("procedure_type", "procedure_types")):
         values = filters.get(key)
         if values:
             if isinstance(values, str):
@@ -328,6 +372,26 @@ async def search_template_ids(filters: dict[str, Any], *, limit: int = 10000) ->
         boolean.setdefault("filter", []).append({"range": {"nmck": {"gte": filters["min_nmck"]}}})
     if filters.get("max_nmck") is not None:
         boolean.setdefault("filter", []).append({"range": {"nmck": {"lte": filters["max_nmck"]}}})
+    for key, field in (
+        ("sme_only", "sme_only"),
+        ("bid_security", "bid_security_required"),
+        ("contract_security", "contract_security_required"),
+    ):
+        value = filters.get(key)
+        if key == "sme_only" and value is not None:
+            boolean.setdefault("filter", []).append({"term": {field: bool(value)}})
+        elif value == "has":
+            boolean.setdefault("filter", []).append({"term": {field: True}})
+        elif value == "none":
+            boolean.setdefault("filter", []).append({"term": {field: False}})
+    if filters.get("advance_percent_min") is not None:
+        boolean.setdefault("filter", []).append({"range": {"advance_percent": {"gte": filters["advance_percent_min"]}}})
+    for key, field in (("delivery_regions", "delivery_region"), ("national_regime", "national_regime")):
+        values = filters.get(key)
+        if values:
+            if isinstance(values, str):
+                values = [values]
+            boolean.setdefault("filter", []).append({"terms": {field: values}})
 
     client = _client()
     try:

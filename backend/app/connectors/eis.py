@@ -649,12 +649,16 @@ class EisConnector(BaseConnector):
         # в реальном образце не найдено вообще — честно оставляем None, а не
         # копируем значение обеспечения исполнения контракта.
         contract_security_amount = None
+        contract_security_required = None
         guarantee_percent_raw = data.get("contract_guarantee_percent")
-        if guarantee_percent_raw and nmck is not None:
+        if guarantee_percent_raw not in (None, ""):
             try:
-                contract_security_amount = round(nmck * float(guarantee_percent_raw) / 100, 2)
+                guarantee_percent = float(guarantee_percent_raw)
+                contract_security_required = guarantee_percent > 0
+                if nmck is not None:
+                    contract_security_amount = round(nmck * guarantee_percent / 100, 2)
             except ValueError:
-                contract_security_amount = None
+                contract_security_required = None
 
         return {
             "title": (data.get("subject") or card.external_id)[:1024],

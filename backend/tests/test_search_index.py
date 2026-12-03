@@ -144,3 +144,13 @@ async def test_reindex_tender_documents_text_honestly_fails_without_opensearch()
         pass
     else:
         pytest.fail("В песочнице без OpenSearch ожидается честный IndexUnavailableError")
+
+
+
+def test_search_synonym_expansion_is_controlled_and_deduplicated():
+    from app.services.search_index import expand_search_term
+
+    assert expand_search_term("Насосное оборудование") == [
+        "Насосное оборудование", "насосы", "насосная станция"
+    ]
+    assert expand_search_term("неизвестный термин") == ["неизвестный термин"]

@@ -181,7 +181,11 @@ async def upsert_tender_from_card(
     else:
         before = _snapshot(tender)
         for field, value in defaults.items():
-            setattr(tender, field, value)
+            # A missing value in a source payload is not evidence that the
+            # previously known value disappeared. Keep the last known fact;
+            # explicit negative values (False/0/empty string) remain writable.
+            if value is not None:
+                setattr(tender, field, value)
         after = _snapshot(tender)
         changed_fields = [f for f in TRACKED_FIELDS if before.get(f) != after.get(f)]
 

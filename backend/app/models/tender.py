@@ -107,6 +107,15 @@ class Tender(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     advantages: Mapped[str | None] = mapped_column(Text, nullable=True)
     bid_security_amount: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
     contract_security_amount: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    # Nullable booleans distinguish "не предусмотрено" (False) from
+    # "источник не сообщил" (None); это важно для фильтров обеспечения.
+    bid_security_required: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    contract_security_required: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    advance_percent: Mapped[float | None] = mapped_column(Numeric(7, 3), nullable=True)
+    sme_only: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    national_regime: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    delivery_region: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    payment_terms: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     winner_organization_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("organizations.id"), nullable=True

@@ -181,6 +181,17 @@ def _parse_float(value: str | None) -> float | None:
         return None
 
 
+def _parse_bool(value: str | None) -> bool | None:
+    if value is None:
+        return None
+    normalized = value.strip().lower()
+    if normalized in {"true", "1", "yes"}:
+        return True
+    if normalized in {"false", "0", "no"}:
+        return False
+    return None
+
+
 def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
     try:
         root = ET.fromstring(raw)
@@ -286,6 +297,9 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
     currency_code = "RUB"
     okpd2_first = None
     region_delivery = None
+    delivery_region = None
+    sme_flags: list[bool] = []
+    national_regime: set[str] = set()
     lots_elem = _child(data, "lots")
     if lots_elem is not None:
         for lot_idx, lot in enumerate([c for c in lots_elem if _local(c.tag) == "lot"], start=1):
@@ -300,21 +314,39 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
                 nmck_found = True
             currency_code = _text(_child(lot_data, "currency", "code")) or currency_code
             delivery_place = _child(lot_data, "deliveryPlace")
-            if delivery_place is not None and region_delivery is None:
-                region_delivery = _text(_child(delivery_place, "address"))
-
+            if delivery_place is not None:
+                if region_delivery is None:
+                    region_delivery = _text(_child(delivery_place, "address"))
+                if delivery_region is None:
+                    raw_region = _text(_child(delivery_place, "region"))
+                    delivery_region = " ".join(raw_region.split()) if raw_region else None
+            sme_flag = _parse_bool(_text(_child(lot_data, "forSmallOrMiddle")))
+            if sme_flag is not None:
+                sme_flags.append(sme_flag)
+            if _parse_bool(_text(_child(lot_data, "superiorityNationalRegime"))) is True:
+                national_regime.add("preference")
+            
             lot_okpd2 = None
             lot_qty = None
             lot_unit = None
             lot_items = _child(lot_data, "lotItems")
             if lot_items is not None:
-                first_item = next((c for c in lot_items if _local(c.tag) == "lotItem"), None)
+                item_rows = [c for c in lot_items if _local(c.tag) == "lotItem"]
+                first_item = item_rows[0] if item_rows else None
                 if first_item is not None:
                     lot_okpd2 = _text(_child(first_item, "okpd2", "code"))
                     lot_qty = _parse_float(_text(_child(first_item, "qty")))
                     lot_unit = _text(_child(first_item, "okei", "name"))
                     if okpd2_first is None:
                         okpd2_first = lot_okpd2
+                for item_row in item_rows:
+                    for source_tag, code in (
+                        ("prohibitionNationalRegime", "prohibition"),
+                        ("constraintNationalRegime", "restriction"),
+                        ("exceptionNationalRegime", "exception"),
+                    ):
+                        if _parse_bool(_text(_child(item_row, source_tag))) is True:
+                            national_regime.add(code)
 
             lots.append({
                 "lot_number": ordinal,
@@ -341,6 +373,10 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
         "procedure_date_raw": procedure_date_raw,
         "region": region,
         "delivery_address": region_delivery,
+        "delivery_region": delivery_region,
+        "sme_only": (all(sme_flags) if sme_flags and len(set(sme_flags)) == 1 else None),
+        "participant_requirements": "Только субъекты МСП" if sme_flags and all(sme_flags) else None,
+        "national_regime": sorted(national_regime) if national_regime else None,
         "okpd2": okpd2_first,
         "contact_person": contact_person,
         "contact_phone": contact_phone,
@@ -530,6 +566,10 @@ class Eis223Connector(BaseConnector):
             "procedure_date_has_time": procedure_date is not None,
             "region": data.get("region"),
             "delivery_address": data.get("delivery_address"),
+            "delivery_region": data.get("delivery_region"),
+            "sme_only": data.get("sme_only"),
+            "participant_requirements": data.get("participant_requirements"),
+            "national_regime": data.get("national_regime"),
             "okpd2": data.get("okpd2"),
             "contact_person": data.get("contact_person"),
             "contact_phone": data.get("contact_phone"),

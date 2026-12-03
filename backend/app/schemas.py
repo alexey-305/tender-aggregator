@@ -237,10 +237,17 @@ class TenderOut(TenderBase):
     contact_phone: str | None = None
     contact_email: str | None = None
     delivery_address: str | None = None
+    delivery_region: str | None = None
     participant_requirements: str | None = None
     advantages: str | None = None
     bid_security_amount: float | None = None
     contract_security_amount: float | None = None
+    bid_security_required: bool | None = None
+    contract_security_required: bool | None = None
+    advance_percent: float | None = None
+    sme_only: bool | None = None
+    national_regime: list[str] | None = None
+    payment_terms: str | None = None
     # Прямая ссылка на страницу ЭТОЙ закупки в ЕИС (commonInfo/href) —
     # раньше извлекалась коннектором, но никогда не сохранялась в БД (мёртвый
     # код в RawTenderRef). Площадка — platform.url (см. ElectronicPlatformOut)

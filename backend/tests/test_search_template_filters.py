@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
-from app.models import Organization, ProcedureType, Tender, TenderLaw, TenderStatus
+from app.models import Organization, ProcedureType, Tender, TenderLaw, TenderLot, TenderStatus
 from app.services.search_monitoring import apply_search_template_filters, find_template_tenders
 
 REGION = "ТЕСТ-КЛЮЧИ-РЕГИОН"
@@ -261,3 +261,124 @@ async def test_profile_exclusions_apply_without_inclusion_terms(db_session):
     ids = {str(item.id) for item in matches}
     assert str(allowed.id) in ids
     assert str(excluded.id) not in ids
+
+
+
+@pytest.mark.asyncio
+async def test_multiple_customer_inns_and_delivery_regions(db_session):
+    customer_a = Organization(inn="6450000101", name="Заказчик А")
+    customer_b = Organization(inn="6450000102", name="Заказчик Б")
+    customer_c = Organization(inn="6450000103", name="Заказчик В")
+    db_session.add_all([customer_a, customer_b, customer_c])
+    await db_session.flush()
+    a = await _make_tender(db_session, registry_number="TEST-KEYS-MULTI-01", customer_id=customer_a.id, delivery_region="Саратовская область")
+    b = await _make_tender(db_session, registry_number="TEST-KEYS-MULTI-02", customer_id=customer_b.id, delivery_region="Самарская область")
+    c = await _make_tender(db_session, registry_number="TEST-KEYS-MULTI-03", customer_id=customer_c.id, delivery_region="Пензенская область")
+    await db_session.commit()
+
+    ids = await _run(db_session, {
+        "customer_inns": ["6450000101", "6450000102"],
+        "delivery_regions": ["Саратовская", "Самарская"],
+    })
+    assert {str(a.id), str(b.id)} <= ids
+    assert str(c.id) not in ids
+
+
+@pytest.mark.asyncio
+async def test_okpd2_filter_matches_lot_items(db_session):
+    matching = await _make_tender(db_session, registry_number="TEST-KEYS-LOT-01", okpd2=None)
+    other = await _make_tender(db_session, registry_number="TEST-KEYS-LOT-02", okpd2=None)
+    db_session.add_all([
+        TenderLot(tender_id=matching.id, lot_number="1", subject="Насос", okpd2="28.13.14.110"),
+        TenderLot(tender_id=other.id, lot_number="1", subject="Стол", okpd2="31.01.11.110"),
+    ])
+    await db_session.commit()
+
+    ids = await _run(db_session, {"okpd2_codes": ["28.13"]})
+    assert str(matching.id) in ids
+    assert str(other.id) not in ids
+
+
+@pytest.mark.asyncio
+async def test_security_and_sme_filters_keep_unknown_separate_from_false(db_session):
+    positive = await _make_tender(
+        db_session, registry_number="TEST-KEYS-TRI-01",
+        sme_only=True, bid_security_required=True, contract_security_required=True,
+    )
+    negative = await _make_tender(
+        db_session, registry_number="TEST-KEYS-TRI-02",
+        sme_only=False, bid_security_required=False, contract_security_required=False,
+    )
+    unknown = await _make_tender(
+        db_session, registry_number="TEST-KEYS-TRI-03",
+        sme_only=None, bid_security_required=None, contract_security_required=None,
+    )
+    await db_session.commit()
+
+    has_security = await _run(db_session, {"bid_security": "has"})
+    no_security = await _run(db_session, {"bid_security": "none"})
+    sme = await _run(db_session, {"sme_only": True})
+    not_sme = await _run(db_session, {"sme_only": False})
+
+    assert str(positive.id) in has_security and str(unknown.id) not in has_security
+    assert str(negative.id) in no_security and str(unknown.id) not in no_security
+    assert str(positive.id) in sme and str(unknown.id) not in sme
+    assert str(negative.id) in not_sme and str(unknown.id) not in not_sme
+
+
+@pytest.mark.asyncio
+async def test_advance_filter_does_not_treat_missing_as_zero(db_session):
+    with_advance = await _make_tender(db_session, registry_number="TEST-KEYS-ADV-01", advance_percent=30)
+    without_advance_data = await _make_tender(db_session, registry_number="TEST-KEYS-ADV-02", advance_percent=None)
+    await db_session.commit()
+
+    ids = await _run(db_session, {"advance_percent_min": 20})
+    assert str(with_advance.id) in ids
+    assert str(without_advance_data.id) not in ids
+
+
+
+@pytest.mark.asyncio
+async def test_multiple_laws_and_procedure_types(db_session):
+    auction_223 = await _make_tender(
+        db_session, registry_number="TEST-KEYS-TYPES-01",
+        law=TenderLaw.FZ_223, procedure_type=ProcedureType.ELECTRONIC_AUCTION,
+    )
+    quotation_44 = await _make_tender(
+        db_session, registry_number="TEST-KEYS-TYPES-02",
+        law=TenderLaw.FZ_44, procedure_type=ProcedureType.REQUEST_FOR_QUOTATIONS,
+    )
+    other = await _make_tender(
+        db_session, registry_number="TEST-KEYS-TYPES-03",
+        law=TenderLaw.FZ_44, procedure_type=ProcedureType.SINGLE_SUPPLIER,
+    )
+    await db_session.commit()
+
+    ids = await _run(db_session, {
+        "laws": ["223-ФЗ", "44-ФЗ"],
+        "procedure_types": ["электронный аукцион", "запрос котировок"],
+    })
+    assert str(auction_223.id) in ids
+    assert str(quotation_44.id) in ids
+    assert str(other.id) not in ids
+
+
+@pytest.mark.asyncio
+async def test_submission_deadline_custom_date_range_includes_whole_end_day(db_session):
+    from datetime import date, time
+
+    start = datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 4, 20, 30, tzinfo=timezone.utc)
+    after = datetime(2026, 12, 4, 21, 0, tzinfo=timezone.utc)
+    a = await _make_tender(db_session, registry_number="TEST-KEYS-DATE-01", submission_end_date=start)
+    b = await _make_tender(db_session, registry_number="TEST-KEYS-DATE-02", submission_end_date=end)
+    c = await _make_tender(db_session, registry_number="TEST-KEYS-DATE-03", submission_end_date=after)
+    await db_session.commit()
+
+    ids = await _run(db_session, {
+        "submission_deadline_from": "2026-12-03",
+        "submission_deadline_to": "2026-12-04",
+    })
+    assert str(a.id) in ids
+    assert str(b.id) in ids
+    assert str(c.id) not in ids

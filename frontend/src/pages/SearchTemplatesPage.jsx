@@ -37,6 +37,17 @@ const EMPTY_FORM = {
   include_terms: "",
   exclude_terms: "",
   match_mode: "any",
+  laws: ["44-ФЗ", "223-ФЗ"],
+  regions: "",
+  okpd2_codes: "",
+  customer_inns: "",
+  delivery_regions: "",
+  submission_deadline_days: "",
+  sme_only: "",
+  bid_security: "any",
+  contract_security: "any",
+  advance_percent_min: "",
+  national_regime: "",
 };
 
 // Реальный баг (2026-12-03, правки пользователя "больше полей для фильтра в
@@ -59,6 +70,19 @@ function buildFilters(form) {
   if (includeTerms.length) filters.include_terms = includeTerms;
   if (excludeTerms.length) filters.exclude_terms = excludeTerms;
   if (form.match_mode) filters.match_mode = form.match_mode;
+  const lines = (value) => value.split("\n").map((x) => x.trim()).filter(Boolean);
+  if (form.laws.length) filters.laws = form.laws;
+  if (form.procedure_types.length) filters.procedure_types = form.procedure_types;
+  if (lines(form.regions).length) filters.regions = lines(form.regions);
+  if (lines(form.okpd2_codes).length) filters.okpd2_codes = lines(form.okpd2_codes);
+  if (lines(form.customer_inns).length) filters.customer_inns = lines(form.customer_inns);
+  if (lines(form.delivery_regions).length) filters.delivery_regions = lines(form.delivery_regions);
+  if (form.submission_deadline_days !== "") filters.submission_deadline_days = Number(form.submission_deadline_days);
+  if (form.sme_only !== "") filters.sme_only = form.sme_only === "true";
+  if (form.bid_security !== "any") filters.bid_security = form.bid_security;
+  if (form.contract_security !== "any") filters.contract_security = form.contract_security;
+  if (form.advance_percent_min !== "") filters.advance_percent_min = Number(form.advance_percent_min);
+  if (lines(form.national_regime).length) filters.national_regime = lines(form.national_regime);
   if (form.law) filters.law = form.law;
   if (form.region.trim()) filters.region = form.region.trim();
   if (form.status) filters.status = form.status;
@@ -167,6 +191,18 @@ export default function SearchTemplatesPage() {
       match_mode: filters.match_mode || "any",
       law: filters.law || "",
       region: filters.region || "",
+      laws: filters.laws || (filters.law ? [filters.law] : ["44-ФЗ", "223-ФЗ", "615-ПП", "коммерческая", "малая закупка"]),
+      procedure_types: filters.procedure_types || (filters.procedure_type ? [filters.procedure_type] : []),
+      regions: (filters.regions || (filters.region ? [filters.region] : [])).join("\n"),
+      okpd2_codes: (filters.okpd2_codes || (filters.okpd2 ? [filters.okpd2] : [])).join("\n"),
+      customer_inns: (filters.customer_inns || []).join("\n"),
+      delivery_regions: (filters.delivery_regions || []).join("\n"),
+      submission_deadline_days: filters.submission_deadline_days ?? "",
+      sme_only: filters.sme_only == null ? "" : String(filters.sme_only),
+      bid_security: filters.bid_security || "any",
+      contract_security: filters.contract_security || "any",
+      advance_percent_min: filters.advance_percent_min ?? "",
+      national_regime: (filters.national_regime || []).join("\n"),
       status: filters.status || "",
       min_nmck: filters.min_nmck ?? "",
       max_nmck: filters.max_nmck ?? "",
@@ -225,12 +261,23 @@ export default function SearchTemplatesPage() {
           <option value="all">Совпадают все ключевые слова</option>
           <option value="phrase">Точная фраза</option>
         </select>
-        <select value={form.law} onChange={set("law")}>
-          <option value="">Любой закон</option>
-          <option value="44-ФЗ">44-ФЗ</option>
-          <option value="223-ФЗ">223-ФЗ</option>
-        </select>
-        <input type="text" placeholder="Регион (необязательно)" value={form.region} onChange={set("region")} />
+        <div className="saved-key-form__field">
+          <span>Тип закупки / закон</span>
+          {["44-ФЗ", "223-ФЗ", "615-ПП", "коммерческая", "малая закупка"].map((law) => (
+            <label key={law} className="saved-key-form__checkbox">
+              <input
+                type="checkbox"
+                checked={form.laws.includes(law)}
+                onChange={(e) => setForm((prev) => ({
+                  ...prev,
+                  laws: e.target.checked ? [...prev.laws, law] : prev.laws.filter((v) => v !== law),
+                }))}
+              />
+              {law}
+            </label>
+          ))}
+        </div>
+        <textarea placeholder={"Регионы заказчика — по одному на строку"} value={form.regions} onChange={set("regions")} rows={2} />
         <select value={form.status} onChange={set("status")}>
           {STATUSES.map((s) => (
             <option key={s.value} value={s.value}>
@@ -240,25 +287,68 @@ export default function SearchTemplatesPage() {
         </select>
         <input type="number" placeholder="НМЦК от" value={form.min_nmck} onChange={set("min_nmck")} />
         <input type="number" placeholder="НМЦК до" value={form.max_nmck} onChange={set("max_nmck")} />
-        <input
-          type="text"
-          placeholder="Код ОКПД2, например 26.20 (необязательно)"
-          value={form.okpd2}
-          onChange={set("okpd2")}
-        />
-        <select value={form.procedure_type} onChange={set("procedure_type")}>
-          {PROCEDURE_TYPES.map((p) => (
-            <option key={p.value} value={p.value}>
+        <textarea placeholder={"Коды ОКПД2 — по одному на строку; допускается код группы"} value={form.okpd2_codes} onChange={set("okpd2_codes")} rows={2} />
+        <textarea placeholder={"ИНН заказчиков — по одному на строку"} value={form.customer_inns} onChange={set("customer_inns")} rows={2} />
+        <textarea placeholder={"Регионы поставки — по одному на строку"} value={form.delivery_regions} onChange={set("delivery_regions")} rows={2} />
+        <div className="saved-key-form__field">
+          <span>Способ закупки</span>
+          {PROCEDURE_TYPES.filter((p) => p.value).map((p) => (
+            <label key={p.value} className="saved-key-form__checkbox">
+              <input
+                type="checkbox"
+                checked={form.procedure_types.includes(p.value)}
+                onChange={(e) => setForm((prev) => ({
+                  ...prev,
+                  procedure_types: e.target.checked
+                    ? [...prev.procedure_types, p.value]
+                    : prev.procedure_types.filter((value) => value !== p.value),
+                }))}
+              />
               {p.label}
-            </option>
+            </label>
           ))}
-        </select>
+        </div>
         <input
           type="text"
           placeholder="Заказчик — ИНН или часть названия"
           value={form.customer}
           onChange={set("customer")}
         />
+        <div className="saved-key-form__field">
+          <span>Произвольный срок окончания подачи</span>
+          <input type="date" value={form.submission_deadline_from} onChange={set("submission_deadline_from")} />
+          <input type="date" value={form.submission_deadline_to} onChange={set("submission_deadline_to")} />
+        </div>
+        <select value={form.submission_deadline_days} onChange={set("submission_deadline_days")}>
+          <option value="">Любой срок подачи</option>
+          <option value="0">Сегодня</option>
+          <option value="1">Завтра</option>
+          <option value="3">В течение 3 дней</option>
+          <option value="7">В течение 7 дней</option>
+          <option value="14">В течение 14 дней</option>
+        </select>
+        <select value={form.sme_only} onChange={set("sme_only")}>
+          <option value="">СМП — не учитывать</option>
+          <option value="true">Только для СМП</option>
+          <option value="false">Не только для СМП</option>
+        </select>
+        <select value={form.bid_security} onChange={set("bid_security")}>
+          <option value="any">Обеспечение заявки — не учитывать</option>
+          <option value="has">Обеспечение заявки — есть</option>
+          <option value="none">Обеспечение заявки — нет</option>
+        </select>
+        <select value={form.contract_security} onChange={set("contract_security")}>
+          <option value="any">Обеспечение контракта — не учитывать</option>
+          <option value="has">Обеспечение контракта — есть</option>
+          <option value="none">Обеспечение контракта — нет</option>
+        </select>
+        <label className="saved-key-form__field">
+          <span>Аванс от (%)</span>
+          <input type="number" min="0" max="100" step="0.1" placeholder="Минимальный аванс" value={form.advance_percent_min} onChange={set("advance_percent_min")} />
+          <small>Закупки с отсутствующими сведениями об авансе не считаются закупками с нулевым авансом.</small>
+        </label>
+        <small>При фильтрах обеспечения отсутствие сведений в источнике означает «неизвестно» и не попадает в варианты «Есть» или «Нет».</small>
+        <textarea placeholder={"Национальный режим: prohibition, restriction, preference, exception"} value={form.national_regime} onChange={set("national_regime")} rows={2} />
         <label className="saved-key-form__checkbox">
           <input type="checkbox" checked={form.active_only} onChange={set("active_only")} />
           Только активные
