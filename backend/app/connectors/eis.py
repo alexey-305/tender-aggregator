@@ -649,15 +649,6 @@ class EisConnector(BaseConnector):
         # подачи заявок" (это правило, а не выдумка); иначе — честно только
         # дата, has_time=False, без фиктивного времени.
         procedure_date, procedure_date_has_time = _parse_date_with_time_flag(data.get("bidding_date"))
-        if (
-            not procedure_date_has_time
-            and procedure_date is not None
-            and submission_end_date is not None
-            and procedure_type == ProcedureType.ELECTRONIC_AUCTION
-        ):
-            procedure_date = submission_end_date + timedelta(hours=2)
-            procedure_date_has_time = True
-
         # Дата подведения итогов — summarizingDate. Для неё в правках
         # пользователя (и в реальных данных) нет аналогичного правила
         # вычисления времени — честно оставляем has_time=False, когда

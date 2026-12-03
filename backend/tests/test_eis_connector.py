@@ -164,8 +164,10 @@ def test_extract_tender_defaults_maps_date_only_bidding_and_summarizing_dates():
     connector = EisConnector.__new__(EisConnector)  # defaults extraction не трогает сеть/клиент
     defaults = connector.extract_tender_defaults(card)
 
-    assert defaults["procedure_date"] == datetime(2026, 11, 28, 11, 0, 0)
-    assert defaults["procedure_date_has_time"] is True
+    # Источник передал только дату подачи заявок, но не дату/время аукциона.
+    # Не выводим фиктивный момент торгов из дедлайна подачи.
+    assert defaults["procedure_date"] is None
+    assert defaults["procedure_date_has_time"] is False
     assert defaults["results_date"] == datetime(2026, 12, 1, 0, 0, 0, tzinfo=defaults["results_date"].tzinfo)
     assert defaults["results_date_has_time"] is False
     assert defaults["submission_start_date"] == datetime(2026, 11, 24, 19, 45, 1, tzinfo=defaults["submission_start_date"].tzinfo)
