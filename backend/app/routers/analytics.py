@@ -34,12 +34,25 @@ async def analytics_overview(
     )
     totals = await db.execute(
         select(
+            Tender.currency,
             func.count(Tender.id),
             func.coalesce(func.sum(Tender.nmck), 0),
             func.coalesce(func.sum(Tender.final_price), 0),
-        ).where(Tender.id.in_(scope))
+        )
+        .where(Tender.id.in_(scope))
+        .group_by(Tender.currency)
     )
-    tender_count, nmck_total, final_price_total = totals.one()
+    amount_rows = totals.all()
+    tender_count = sum(int(row[1] or 0) for row in amount_rows)
+    nmck_by_currency = [
+        {"currency": currency or "RUB", "total": float(nmck or 0)}
+        for currency, _count, nmck, _final in amount_rows
+    ]
+    final_price_by_currency = [
+        {"currency": currency or "RUB", "total": float(final or 0)}
+        for currency, _count, _nmck, final in amount_rows
+        if final
+    ]
 
     won_count = await db.scalar(
         select(func.count(SavedTender.id)).where(
@@ -61,12 +74,13 @@ async def analytics_overview(
             Organization.name,
             Organization.inn,
             func.count(Tender.id).label("tenders_count"),
+            Tender.currency,
             func.coalesce(func.sum(Tender.nmck), 0).label("nmck_total"),
         )
         .join(Tender, Tender.customer_id == Organization.id)
         .join(SavedTender, SavedTender.tender_id == Tender.id)
         .where(SavedTender.account_id == account_id, SavedTender.is_hidden.is_(False))
-        .group_by(Organization.id, Organization.name, Organization.inn)
+        .group_by(Organization.id, Organization.name, Organization.inn, Tender.currency)
         .order_by(func.count(Tender.id).desc(), func.sum(Tender.nmck).desc())
         .limit(10)
     )
@@ -79,12 +93,13 @@ async def analytics_overview(
             func.sum(case((TenderParticipant.result == ParticipantResult.WON, 1), else_=0)).label("wins"),
             func.sum(case((TenderParticipant.result == ParticipantResult.LOST, 1), else_=0)).label("losses"),
             func.avg(TenderParticipant.bid_price).label("average_bid"),
+            Tender.currency,
         )
         .join(TenderParticipant, TenderParticipant.organization_id == Organization.id)
         .join(Tender, Tender.id == TenderParticipant.tender_id)
         .join(SavedTender, SavedTender.tender_id == Tender.id)
         .where(SavedTender.account_id == account_id, SavedTender.is_hidden.is_(False))
-        .group_by(Organization.id, Organization.name, Organization.inn)
+        .group_by(Organization.id, Organization.name, Organization.inn, Tender.currency)
         .order_by(func.count(TenderParticipant.id).desc())
         .limit(10)
     )
@@ -92,8 +107,8 @@ async def analytics_overview(
     return {
         "overview": {
             "tenders_count": int(tender_count or 0),
-            "nmck_total": float(nmck_total or 0),
-            "final_price_total": float(final_price_total or 0),
+            "nmck_by_currency": nmck_by_currency,
+            "final_price_by_currency": final_price_by_currency,
             "marked_won_count": int(won_count or 0),
         },
         "status_breakdown": [
@@ -104,9 +119,10 @@ async def analytics_overview(
                 "name": name,
                 "inn": inn,
                 "tenders_count": int(count),
+                "currency": currency or "RUB",
                 "nmck_total": float(total or 0),
             }
-            for name, inn, count, total in customer_rows.all()
+            for name, inn, count, currency, total in customer_rows.all()
         ],
         "competitors": [
             {
@@ -116,8 +132,9 @@ async def analytics_overview(
                 "wins": int(wins or 0),
                 "losses": int(losses or 0),
                 "average_bid": float(average_bid) if average_bid is not None else None,
+                "currency": currency or "RUB",
             }
-            for name, inn, participations, wins, losses, average_bid in competitor_rows.all()
+            for name, inn, participations, wins, losses, average_bid, currency in competitor_rows.all()
         ],
         "scope": "Только закупки, добавленные в «Мои тендеры» текущего аккаунта",
     }

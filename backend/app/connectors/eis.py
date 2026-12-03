@@ -30,15 +30,11 @@ epNotificationEF2020 за один запрос). Ключевые момент�
 6. GET-скачивание архива требует отдельный HTTP-заголовок
    individualPerson_token (не Bearer/Authorization).
 
-Разбор самого XML извещения (epNotificationEF2020) покрывает подтверждённые
-вживую поля: номер извещения, предмет закупки, способ определения
-поставщика, НМЦК+валюта, срок подачи заявок, дата проведения аукциона,
-дата публикации, заказчик (ИНН/КПП/наименование/адрес). Лоты
-(purchaseObjectsInfo, многономенклатурные закупки) и результаты закупки
-(протоколы/контракт) сознательно НЕ разбираются в этой версии — для этого
-нужны другие типы документов (протоколы, контракты), которые этот метод
-getDocsByOrgRegion с documentType44=epNotificationEF2020 не возвращает;
-это отдельная, честно отложенная задача.
+Разбор XML извещений epNotificationEF2020, epNotificationOK2020,
+epNotificationZK2020 и epNotificationEP2020 выполняется одним парсером
+по общей структуре epNotification*. Лоты и результаты закупки
+(протоколы/контракты) обрабатываются отдельными типами документов;
+протоколы пока подтверждены только для epProtocolEF2020Final.
 """
 
 from __future__ import annotations
@@ -567,12 +563,31 @@ class EisConnector(BaseConnector):
         self._require_config()
         exact_date = self._exact_date_for(since)
 
-        try:
-            archive_urls = await self._fetch_archive_urls(exact_date=exact_date)
-        except EisClientError as exc:
-            raise ConnectorUnavailableError(str(exc)) from exc
+        document_types = self.settings.eis_document_types44 or [self.settings.eis_document_type44]
+        archive_urls: list[str] = []
+        errors: list[str] = []
+        successful_types = 0
+        for document_type in document_types:
+            try:
+                archive_urls.extend(
+                    await self._fetch_archive_urls(
+                        exact_date=exact_date,
+                        document_type44=document_type,
+                    )
+                )
+                successful_types += 1
+            except ConnectorError as exc:
+                errors.append(f"{document_type}: {exc}")
+                logger.warning("[eis] не удалось получить тип документа %s: %s", document_type, exc)
 
-        refs: list[RawTenderRef] = []
+        # Если все типы завершились ошибкой — это недоступность источника,
+        # а не успешная пустая выдача. Если хотя бы один тип отработал,
+        # продолжаем с доступными архивами.
+        archive_urls = list(dict.fromkeys(archive_urls))
+        if successful_types == 0 and errors:
+            raise ConnectorUnavailableError("; ".join(errors))
+
+        cards_by_id: dict[str, RawTenderCard] = {}
         self._card_cache.clear()
         for url in archive_urls:
             try:
@@ -581,17 +596,23 @@ class EisConnector(BaseConnector):
                 logger.error("[eis] не удалось скачать/разобрать архив %s: %s", url, exc)
                 continue
             for card in cards:
-                self._card_cache[card.external_id] = card
-                refs.append(
-                    RawTenderRef(
-                        external_id=card.external_id,
-                        registry_number=card.registry_number,
-                        title=(card.data.get("subject") or "")[:1024] or card.external_id,
-                        source_url=card.data.get("href"),
-                        raw_payload=card.data,
-                    )
-                )
-        return refs
+                # Один номер извещения может попасть в архивы разных типов
+                # при повторной публикации. Не отдаём дубли в общий sync.
+                cards_by_id.setdefault(card.external_id, card)
+
+        for external_id, card in cards_by_id.items():
+            self._card_cache[external_id] = card
+
+        return [
+            RawTenderRef(
+                external_id=card.external_id,
+                registry_number=card.registry_number,
+                title=(card.data.get("subject") or "")[:1024] or card.external_id,
+                source_url=card.data.get("href"),
+                raw_payload=card.data,
+            )
+            for card in cards_by_id.values()
+        ]
 
     async def get_tender_card(self, external_id: str) -> RawTenderCard:
         card = self._card_cache.get(external_id)

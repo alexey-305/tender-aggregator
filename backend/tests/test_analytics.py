@@ -69,7 +69,7 @@ async def test_analytics_is_scoped_to_current_account(db_session):
         assert response.status_code == 200
         payload = response.json()
         assert payload["overview"]["tenders_count"] == 1
-        assert payload["overview"]["nmck_total"] == 1000000
+        assert payload["overview"]["nmck_by_currency"] == [{"currency": "RUB", "total": 1000000.0}]
         assert payload["overview"]["marked_won_count"] == 1
         assert payload["top_customers"][0]["name"] == "Customer A"
         assert payload["competitors"][0]["name"] == "Competitor A"

@@ -217,3 +217,85 @@ def test_parse_notification_xml_extracts_purchase_object_positions():
     assert second["lot_number"] == "2"
     assert second["quantity"] == 20000.0
     assert second["nmck"] == 22000.00
+
+
+
+@pytest.mark.asyncio
+async def test_list_tenders_fetches_all_competitive_44fz_notice_types(monkeypatch):
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+
+    from app.connectors.base import RawTenderCard
+    from app.connectors.eis import EisConnector
+
+    connector = EisConnector()
+    document_types = [
+        "epNotificationEF2020",
+        "epNotificationOK2020",
+        "epNotificationZK2020",
+        "epNotificationEP2020",
+    ]
+    connector.settings = SimpleNamespace(
+        eis_token="test-token",
+        eis_org_region="64",
+        eis_document_types44=document_types,
+        eis_document_type44="epNotificationEF2020",
+    )
+    requested = []
+
+    async def fake_fetch_archive_urls(*, exact_date, document_type44=None):
+        requested.append(document_type44)
+        return [f"archive:{document_type44}"]
+
+    async def fake_parse_archive(url):
+        document_type = url.split(":", 1)[1]
+        return [RawTenderCard(
+            external_id=f"purchase-{document_type}",
+            registry_number=f"purchase-{document_type}",
+            data={"subject": f"Закупка {document_type}", "href": "https://example.invalid"},
+            fetched_at=datetime.now(timezone.utc),
+        )]
+
+    monkeypatch.setattr(connector, "_fetch_archive_urls", fake_fetch_archive_urls)
+    monkeypatch.setattr(connector, "_download_and_parse_archive", fake_parse_archive)
+
+    refs = await connector.list_tenders(since=datetime(2026, 12, 1, tzinfo=timezone.utc))
+
+    assert requested == document_types
+    assert len(refs) == 4
+    assert {ref.external_id for ref in refs} == {f"purchase-{kind}" for kind in document_types}
+    assert await connector.get_tender_card(refs[0].external_id)
+
+
+@pytest.mark.asyncio
+async def test_list_tenders_deduplicates_same_purchase_from_multiple_document_types(monkeypatch):
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+
+    from app.connectors.base import RawTenderCard
+    from app.connectors.eis import EisConnector
+
+    connector = EisConnector()
+    connector.settings = SimpleNamespace(
+        eis_token="test-token",
+        eis_org_region="64",
+        eis_document_types44=["epNotificationEF2020", "epNotificationOK2020"],
+        eis_document_type44="epNotificationEF2020",
+    )
+
+    async def fake_fetch_archive_urls(*, exact_date, document_type44=None):
+        return [f"archive:{document_type44}"]
+
+    async def fake_parse_archive(url):
+        return [RawTenderCard(
+            external_id="same-purchase-number",
+            registry_number="same-purchase-number",
+            data={"subject": url, "href": "https://example.invalid"},
+            fetched_at=datetime.now(timezone.utc),
+        )]
+
+    monkeypatch.setattr(connector, "_fetch_archive_urls", fake_fetch_archive_urls)
+    monkeypatch.setattr(connector, "_download_and_parse_archive", fake_parse_archive)
+
+    refs = await connector.list_tenders(since=datetime(2026, 12, 1, tzinfo=timezone.utc))
+    assert len(refs) == 1

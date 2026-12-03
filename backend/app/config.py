@@ -22,7 +22,15 @@ class Settings(BaseSettings):
     # на реальном сервере 2026-11-18, см. app/connectors/eis.py.
     eis_org_region: str = ""
     eis_subsystem_type: str = "PRIZ"  # подсистема размещения извещений (сами тендеры)
-    eis_document_type44: str = "epNotificationEF2020"  # тип документа 44-ФЗ: извещение об эл. аукционе
+    eis_document_type44: str = "epNotificationEF2020"  # legacy fallback for older deployments
+    # Все основные виды конкурентных извещений 44-ФЗ. У ЕИС разные типы
+    # XML-документов для аукциона, конкурса, котировок и предложений.
+    eis_document_types44: list[str] = [
+        "epNotificationEF2020",
+        "epNotificationOK2020",
+        "epNotificationZK2020",
+        "epNotificationEP2020",
+    ]
 
     # 223-ФЗ — тот же сервис getDocsIP/getDocsByOrgRegion, тот же токен/регион,
     # что и выше, но subsystemType=RI223 (реестр извещений 223-ФЗ) и выбор

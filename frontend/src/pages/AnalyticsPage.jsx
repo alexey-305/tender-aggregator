@@ -34,6 +34,9 @@ export default function AnalyticsPage() {
 
   const overview = data.overview;
   const maxCustomer = Math.max(1, ...data.top_customers.map((row) => row.nmck_total));
+  const amountLabel = (rows) => rows.length
+    ? rows.map((row) => formatMoney(row.total, row.currency)).join(" · ")
+    : "—";
   return (
     <div className="page analytics-page">
       <div className="page__header">
@@ -48,8 +51,8 @@ export default function AnalyticsPage() {
 
       <div className="analytics-kpis">
         <div className="analytics-kpi"><span>Закупок в работе</span><strong>{overview.tenders_count}</strong></div>
-        <div className="analytics-kpi"><span>Суммарная НМЦК</span><strong>{formatMoney(overview.nmck_total, "RUB")}</strong></div>
-        <div className="analytics-kpi"><span>Цена заключённых контрактов</span><strong>{formatMoney(overview.final_price_total, "RUB")}</strong></div>
+        <div className="analytics-kpi"><span>Суммарная НМЦК</span><strong>{amountLabel(overview.nmck_by_currency)}</strong></div>
+        <div className="analytics-kpi"><span>Цена заключённых контрактов</span><strong>{amountLabel(overview.final_price_by_currency)}</strong></div>
         <div className="analytics-kpi"><span>Отмечено как выигранные</span><strong>{overview.marked_won_count}</strong></div>
       </div>
 
@@ -76,7 +79,7 @@ export default function AnalyticsPage() {
                     <td><strong>{row.name}</strong><small>ИНН {row.inn || "не указан"}</small></td>
                     <td>{row.tenders_count}</td>
                     <td>
-                      <div>{formatMoney(row.nmck_total, "RUB")}</div>
+                      <div>{formatMoney(row.nmck_total, row.currency)}</div>
                       <div className="analytics-bar"><i style={{ width: `${row.nmck_total / maxCustomer * 100}%` }} /></div>
                     </td>
                   </tr>
@@ -100,7 +103,7 @@ export default function AnalyticsPage() {
                   <td>{row.participations}</td>
                   <td>{row.wins}</td>
                   <td>{row.losses}</td>
-                  <td>{row.average_bid == null ? "—" : formatMoney(row.average_bid, "RUB")}</td>
+                  <td>{row.average_bid == null ? "—" : formatMoney(row.average_bid, row.currency)}</td>
                 </tr>
               ))}</tbody>
             </table>
