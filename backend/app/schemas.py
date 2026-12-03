@@ -168,6 +168,9 @@ class TenderDocumentOut(BaseModel):
     previous_version_id: uuid.UUID | None = None
     is_current: bool = True
     content_sha256: str | None = None
+    source_file_size: int | None = None
+    source_document_date: str | None = None
+    source_description: str | None = None
 
 
 class TenderLotOut(BaseModel):

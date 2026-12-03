@@ -188,6 +188,9 @@ class TenderDocument(UUIDPrimaryKeyMixin, Base):
     )
     is_current: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_file_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_document_date: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    source_description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Заполняется на этапе 7 (документы и OCR) — пока документ только хранится.
     extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)

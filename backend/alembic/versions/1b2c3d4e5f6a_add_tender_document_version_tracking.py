@@ -20,6 +20,9 @@ def upgrade() -> None:
     op.add_column("tender_documents", sa.Column("previous_version_id", sa.Uuid(), nullable=True))
     op.add_column("tender_documents", sa.Column("is_current", sa.Boolean(), nullable=False, server_default=sa.true()))
     op.add_column("tender_documents", sa.Column("content_sha256", sa.String(length=64), nullable=True))
+    op.add_column("tender_documents", sa.Column("source_file_size", sa.Integer(), nullable=True))
+    op.add_column("tender_documents", sa.Column("source_document_date", sa.String(length=128), nullable=True))
+    op.add_column("tender_documents", sa.Column("source_description", sa.Text(), nullable=True))
     op.create_foreign_key(
         "fk_tender_documents_previous_version_id",
         "tender_documents",
@@ -39,6 +42,9 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index("ix_tender_documents_tender_current", table_name="tender_documents")
     op.drop_constraint("fk_tender_documents_previous_version_id", "tender_documents", type_="foreignkey")
+    op.drop_column("tender_documents", "source_description")
+    op.drop_column("tender_documents", "source_document_date")
+    op.drop_column("tender_documents", "source_file_size")
     op.drop_column("tender_documents", "content_sha256")
     op.drop_column("tender_documents", "is_current")
     op.drop_column("tender_documents", "previous_version_id")

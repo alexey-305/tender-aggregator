@@ -289,7 +289,15 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
             file_name = _text(_child(document, "fileName"))
             if not url or not file_name:
                 continue
-            documents.append({"url": url, "file_name": file_name, "doc_kind_name": None})
+            file_size_raw = _text(_child(document, "fileSize"))
+            documents.append({
+                "url": url,
+                "file_name": file_name,
+                "doc_kind_name": None,
+                "file_size": int(file_size_raw) if file_size_raw and file_size_raw.isdigit() else None,
+                "doc_date": _text(_child(document, "docDate")),
+                "doc_description": _text(_child(document, "docDescription")),
+            })
 
     # Лоты — lots/lot/lotData. isLotOriented=false в образце, но структура
     # всё равно list[lot], поэтому единообразно обходим список (один элемент

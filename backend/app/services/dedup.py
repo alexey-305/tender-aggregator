@@ -330,13 +330,13 @@ async def upsert_tender_from_card(
 
 
 async def _sync_documents(session: AsyncSession, *, tender_id: uuid.UUID, documents: list[dict]) -> list[str]:
-    """Сохраняет новые вложения и связывает повторные публикации в цепочки версий."""
+    """Сохраняет новые вложения и версии, включая изменения метаданных по прежнему URL."""
     existing_docs = (
         await session.execute(
             select(TenderDocument).where(TenderDocument.tender_id == tender_id)
         )
     ).scalars().all()
-    existing_urls = {row.file_url for row in existing_docs}
+    existing_by_url = {row.file_url: row for row in existing_docs}
     latest_by_name: dict[str, TenderDocument] = {}
     for row in existing_docs:
         key = (row.file_name or "").strip().casefold()
@@ -348,11 +348,26 @@ async def _sync_documents(session: AsyncSession, *, tender_id: uuid.UUID, docume
     for doc in documents:
         url = doc.get("url")
         file_name = doc.get("file_name") or "Документ без названия"
-        if not url or url in existing_urls:
+        if not url:
             continue
 
-        key = file_name.strip().casefold()
-        previous = latest_by_name.get(key)
+        source_size = doc.get("file_size")
+        source_date = doc.get("doc_date")
+        source_description = doc.get("doc_description")
+        same_url = existing_by_url.get(url)
+        if same_url is not None:
+            metadata_changed = (
+                (source_size is not None and same_url.source_file_size != source_size)
+                or (source_date is not None and same_url.source_document_date != source_date)
+                or (source_description is not None and same_url.source_description != source_description)
+                or file_name != same_url.file_name
+            )
+            if not metadata_changed:
+                continue
+            previous = same_url
+        else:
+            previous = latest_by_name.get(file_name.strip().casefold())
+
         version_number = (previous.version_number + 1) if previous else 1
         if previous is not None:
             previous.is_current = False
@@ -365,6 +380,9 @@ async def _sync_documents(session: AsyncSession, *, tender_id: uuid.UUID, docume
             version_number=version_number,
             previous_version_id=previous.id if previous else None,
             is_current=True,
+            source_file_size=source_size,
+            source_document_date=source_date,
+            source_description=source_description,
         )
         session.add(new_document)
         session.add(TenderChange(
@@ -374,8 +392,8 @@ async def _sync_documents(session: AsyncSession, *, tender_id: uuid.UUID, docume
             old_value=f"v{previous.version_number}" if previous else None,
             new_value=f"v{version_number}: {file_name}",
         ))
-        existing_urls.add(url)
-        latest_by_name[key] = new_document
+        existing_by_url[url] = new_document
+        latest_by_name[file_name.strip().casefold()] = new_document
         added_names.append(file_name)
     return added_names
 

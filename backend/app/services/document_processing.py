@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 
 from sqlalchemy import select
@@ -46,8 +47,51 @@ async def process_document(session: AsyncSession, document: TenderDocument) -> b
         logger.warning("[doc %s] не удалось извлечь текст из %s: %s", document.id, document.file_name, exc)
         return False
 
-    document.extracted_text = text
-    document.is_indexed = True
+    content_hash = hashlib.sha256(content).hexdigest()
+    if document.content_sha256 and document.content_sha256 != content_hash:
+        # Тот же URL может отдавать обновлённый файл. Старую редакцию сохраняем,
+        # но исключаем из актуального поискового текста; новая редакция получает
+        # собственную запись и ссылку на предыдущую версию.
+        document.is_current = False
+        latest_version = (
+            await session.execute(
+                select(TenderDocument.version_number)
+                .where(
+                    TenderDocument.tender_id == document.tender_id,
+                    TenderDocument.file_name == document.file_name,
+                )
+                .order_by(TenderDocument.version_number.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none() or document.version_number
+        replacement = TenderDocument(
+            tender_id=document.tender_id,
+            file_name=document.file_name,
+            file_url=document.file_url,
+            document_type=document.document_type,
+            version_number=latest_version + 1,
+            previous_version_id=document.id,
+            is_current=True,
+            content_sha256=content_hash,
+            source_file_size=document.source_file_size,
+            source_document_date=document.source_document_date,
+            source_description=document.source_description,
+            extracted_text=text,
+            is_indexed=True,
+        )
+        session.add(replacement)
+        from app.models import ChangeKind, TenderChange
+        session.add(TenderChange(
+            tender_id=document.tender_id,
+            kind=ChangeKind.DOCUMENT_ADDED,
+            field_name="document_version",
+            old_value=f"v{document.version_number}",
+            new_value=f"v{latest_version + 1}: {document.file_name}",
+        ))
+    else:
+        document.content_sha256 = content_hash
+        document.extracted_text = text
+        document.is_indexed = True
     return True
 
 

@@ -453,6 +453,9 @@ async def list_tender_documents(tender_id: uuid.UUID, db: AsyncSession = Depends
             previous_version_id=doc.previous_version_id,
             is_current=doc.is_current,
             content_sha256=doc.content_sha256,
+            source_file_size=doc.source_file_size,
+            source_document_date=doc.source_document_date,
+            source_description=doc.source_description,
         )
         for doc in documents
     ]
