@@ -188,6 +188,7 @@ class TenderBase(BaseModel):
     currency: str = "RUB"
     region: str | None = None
     submission_end_date: datetime | None = None
+    submission_end_date_has_time: bool = True
     publish_date: date | None = None
     okpd2: str | None = None
     ktru: str | None = None

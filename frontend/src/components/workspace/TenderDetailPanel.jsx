@@ -222,8 +222,8 @@ export default function TenderDetailPanel({
               <div className="detail-key-fact__value">
                 {tender.submission_end_date ? (
                   <>
-                    {formatDateTime(tender.submission_end_date)}
-                    <span className="detail-key-fact__sub">{daysLeftLabel(tender.submission_end_date)}</span>
+                    {formatProcedureDateTime(tender.submission_end_date, tender.submission_end_date_has_time)}
+                    <span className="detail-key-fact__sub">{daysLeftLabel(tender.submission_end_date, tender.submission_end_date_has_time)}</span>
                   </>
                 ) : (
                   "—"
@@ -432,7 +432,7 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
         <SectionTitle>Полный график дат</SectionTitle>
         <Row label="Публикация" value={formatDate(tender.publish_date)} />
         <Row label="Начало подачи заявок" value={formatDateTime(tender.submission_start_date)} />
-        <Row label="Окончание подачи заявок" value={formatDateTime(tender.submission_end_date)} />
+        <Row label="Окончание подачи заявок" value={formatProcedureDateTime(tender.submission_end_date, tender.submission_end_date_has_time)} />
         {/* Правки пользователя, п.6: не дорисовываем 00:00, которого нет в
            источнике — см. formatProcedureDateTime и *_has_time флаги. */}
         <Row label="Дата проведения процедуры" value={formatProcedureDateTime(tender.procedure_date, tender.procedure_date_has_time)} />

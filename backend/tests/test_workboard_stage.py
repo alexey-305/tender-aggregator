@@ -40,10 +40,10 @@ def test_no_deadline_and_non_terminal_status_is_applications_stage():
     assert compute_stage(saved) == "applications"
 
 
-def test_future_deadline_is_applications_stage():
+def test_submitted_moves_to_auction_before_deadline():
     future = datetime.now(timezone.utc) + timedelta(days=1)
     saved = SavedTender(status=WorkboardStatus.SUBMITTED, tender=_tender(submission_end_date=future))
-    assert compute_stage(saved) == "applications"
+    assert compute_stage(saved) == "auction"
 
 
 def test_past_deadline_is_auction_stage():
@@ -79,8 +79,7 @@ def test_preparing_statuses_stay_in_applications_even_after_deadline(preparing_s
     assert compute_stage(saved) == "applications"
 
 
-def test_submitted_without_tender_loaded_falls_back_to_applications():
-    # saved.tender может быть не прогружен (например, lazy-load отключён) —
-    # честно не гадаем дедлайн, а остаёмся в "applications".
+def test_submitted_without_tender_loaded_is_auction_stage():
+    # Ручная отметка «Подана» переводит карточку в «Аукцион» без зависимости от дат.
     saved = SavedTender(status=WorkboardStatus.SUBMITTED, tender=None)
-    assert compute_stage(saved) == "applications"
+    assert compute_stage(saved) == "auction"

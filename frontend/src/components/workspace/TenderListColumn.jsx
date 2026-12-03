@@ -155,7 +155,7 @@ export default function TenderListColumn({
                   <span className="workspace-list__card-money">
                     {formatMoney(tender.nmck, tender.currency)}
                   </span>
-                  {daysLeftLabel(tender.submission_end_date) && (
+                  {daysLeftLabel(tender.submission_end_date, tender.submission_end_date_has_time) && (
                     <span className="workspace-list__card-deadline">
                       {daysLeftLabel(tender.submission_end_date)}
                     </span>

@@ -637,7 +637,7 @@ class EisConnector(BaseConnector):
         procedure_type = (
             ProcedureType(data.get("procedure_type")) if data.get("procedure_type") else ProcedureType.OTHER
         )
-        submission_end_date = _parse_dt(data.get("submission_end_date"))
+        submission_end_date, submission_end_date_has_time = _parse_date_with_time_flag(data.get("submission_end_date"))
 
         # Дата проведения процедуры (аукцион/рассмотрение) — biddingDate.
         # Реальный источник почти всегда даёт только дату, без времени (см.
@@ -697,6 +697,7 @@ class EisConnector(BaseConnector):
             # разбирался вообще — поле всегда оставалось NULL.
             "submission_start_date": _parse_dt(data.get("submission_start_date")),
             "submission_end_date": submission_end_date,
+            "submission_end_date_has_time": submission_end_date_has_time,
             "procedure_date": procedure_date,
             "procedure_date_has_time": procedure_date_has_time,
             "results_date": results_date,

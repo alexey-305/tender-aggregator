@@ -538,7 +538,7 @@ class Eis223Connector(BaseConnector):
         # _parse_223_notification_xml) — здесь, и только здесь, разбираем их
         # в настоящие date/datetime для реальных колонок модели Tender.
         publish_dt = _parse_dt(data.get("publish_date_raw"))
-        submission_end_date = _parse_dt(data.get("submission_end_date_raw"))
+        submission_end_date, submission_end_date_has_time = _parse_date_with_time_flag(data.get("submission_end_date_raw"))
         submission_start_date = _parse_dt(data.get("submission_start_date_raw"))
         procedure_date = _parse_dt(data.get("procedure_date_raw"))
 
@@ -558,6 +558,7 @@ class Eis223Connector(BaseConnector):
             "publish_date": publish_dt.date() if publish_dt else None,
             "submission_start_date": submission_start_date,
             "submission_end_date": submission_end_date,
+            "submission_end_date_has_time": submission_end_date_has_time,
             "procedure_date": procedure_date,
             # submissionCloseDateTime/summingupDateTime приходят готовым
             # полным datetime (реальное время, не только дата) — в отличие от

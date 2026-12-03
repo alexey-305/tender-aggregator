@@ -83,12 +83,32 @@ class ReminderItem:
     saved_tender_id: object
     tender: Tender
     deadline: datetime | date | None
+    deadline_has_time: bool = True
 
 
 def _as_aware_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
     return value
+
+
+def _deadline_is_upcoming(value: datetime | date, has_time: bool, now: datetime) -> bool:
+    now_moscow = _as_aware_utc(now).astimezone(MOSCOW_TZ)
+    if isinstance(value, datetime):
+        aware = _as_aware_utc(value)
+        return aware > now if has_time else aware.astimezone(MOSCOW_TZ).date() >= now_moscow.date()
+    return value >= now_moscow.date()
+
+
+def _deadline_sort_key(item: ReminderItem):
+    if item.deadline is None:
+        return (1, datetime.max.replace(tzinfo=timezone.utc))
+    if isinstance(item.deadline, datetime):
+        value = _as_aware_utc(item.deadline).astimezone(MOSCOW_TZ)
+        if not item.deadline_has_time:
+            value = datetime.combine(value.date(), datetime.max.time(), tzinfo=MOSCOW_TZ)
+        return (0, value)
+    return (0, datetime.combine(item.deadline, datetime.max.time(), tzinfo=MOSCOW_TZ))
 
 
 def compute_contract_deadline(tender: Tender, protocol: TenderProtocol | None) -> date | None:
@@ -120,19 +140,21 @@ async def collect_reminders_for_account(session: AsyncSession, account_id) -> li
         if saved.status == WorkboardStatus.PREPARING_BID:
             items.append(
                 ReminderItem(
-                    kind="application", saved_tender_id=saved.id, tender=tender, deadline=tender.submission_end_date
+                    kind="application", saved_tender_id=saved.id, tender=tender, deadline=tender.submission_end_date,
+                    deadline_has_time=tender.submission_end_date_has_time
                 )
             )
         elif saved.status == WorkboardStatus.SUBMITTED:
             deadline = tender.procedure_date
-            if deadline is None or _as_aware_utc(deadline) > now:
-                items.append(ReminderItem(kind="auction", saved_tender_id=saved.id, tender=tender, deadline=deadline))
+            has_time = tender.procedure_date_has_time
+            if deadline is None or _deadline_is_upcoming(deadline, has_time, now):
+                items.append(ReminderItem(kind="auction", saved_tender_id=saved.id, tender=tender, deadline=deadline, deadline_has_time=has_time))
         elif saved.status == WorkboardStatus.WON:
             final_protocol = next((p for p in (tender.protocols or []) if p.protocol_type == "final"), None)
             contract_deadline = compute_contract_deadline(tender, final_protocol)
             if contract_deadline is not None:
                 items.append(
-                    ReminderItem(kind="contract", saved_tender_id=saved.id, tender=tender, deadline=contract_deadline)
+                    ReminderItem(kind="contract", saved_tender_id=saved.id, tender=tender, deadline=contract_deadline, deadline_has_time=False)
                 )
 
     return items
@@ -151,12 +173,14 @@ def build_digest(items: list[ReminderItem]) -> tuple[str, str]:
     subject = f"TenderOS: напоминаем, что пора заняться {_task_count_phrase(len(items))}"
 
     lines = [f"Напоминаем, что пора заняться {_task_count_phrase(len(items))}.", ""]
-    for item in sorted(items, key=lambda i: (i.deadline is None, i.deadline)):
+    for item in sorted(items, key=_deadline_sort_key):
         label = _KIND_LABELS[item.kind]
         if item.deadline is None:
             deadline_text = "срок пока не определён"
-        elif isinstance(item.deadline, datetime):
+        elif isinstance(item.deadline, datetime) and item.deadline_has_time:
             deadline_text = f"срок — {_as_aware_utc(item.deadline).astimezone(MOSCOW_TZ):%d.%m.%Y %H:%M} (МСК)"
+        elif isinstance(item.deadline, datetime):
+            deadline_text = f"срок — {_as_aware_utc(item.deadline).astimezone(MOSCOW_TZ):%d.%m.%Y}
         else:
             deadline_text = f"срок — {item.deadline:%d.%m.%Y}"
         link = f"{settings.frontend_base_url}/?tender={item.tender.id}"

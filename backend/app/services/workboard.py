@@ -41,8 +41,6 @@ frontend/src/constants/workboard.js), Tender.status — статус самой 
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
 from app.models import SavedTender, WorkboardStatus
 
 TERMINAL_STATUSES = frozenset({WorkboardStatus.WON, WorkboardStatus.LOST, WorkboardStatus.DECLINED})
@@ -59,14 +57,7 @@ def compute_stage(saved: SavedTender) -> Stage:
         # ручной выбор пользователя.
         return "applications"
 
-    deadline = saved.tender.submission_end_date if saved.tender is not None else None
-    if deadline is not None:
-        # Дедлайны из источников (ЕИС и т.п.) приходят timezone-aware; на
-        # случай наивного datetime (ручное создание в тестах/скриптах)
-        # честно считаем его UTC, а не падаем на сравнении naive/aware.
-        if deadline.tzinfo is None:
-            deadline = deadline.replace(tzinfo=timezone.utc)
-        if deadline <= datetime.now(timezone.utc):
-            return "auction"
+    if saved.status == WorkboardStatus.SUBMITTED:
+        return "auction"
 
     return "applications"
