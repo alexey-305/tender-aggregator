@@ -8,10 +8,9 @@
 (created_at) строго после last_run_at — то есть о реально новых с момента
 предыдущего прогона.
 
-Канал уведомления — только NotificationChannel.INTERNAL: email/Telegram
-нигде в проекте не настроены (нет SMTP/бот-токена), честно создавать
-Notification с channel=EMAIL, которое никуда не отправится, не нужно —
-это в точности то фиктивное поведение, которое прямо запрещено ТЗ.
+Внутренние уведомления создаются в приложении. Email-дайджест отправляется
+отдельным сервисом только при настроенной SMTP-конфигурации; Telegram пока
+не подключён.
 """
 
 from __future__ import annotations
@@ -20,7 +19,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import Select, and_, func, or_, select
+from sqlalchemy import Select, and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -34,6 +33,7 @@ from app.models import (
     TenderLot,
     Tender,
     TenderChange,
+    TenderDocument,
     TenderLaw,
     TenderStatus,
 )
@@ -293,6 +293,16 @@ async def find_template_tenders(session: AsyncSession, filters: dict) -> list[Te
     if isinstance(excluded, str):
         excluded = [excluded]
 
+    def document_contains(term: str):
+        return exists(
+            select(TenderDocument.id).where(
+                TenderDocument.tender_id == Tender.id,
+                TenderDocument.is_indexed.is_(True),
+                TenderDocument.is_current.is_(True),
+                func.coalesce(TenderDocument.extracted_text, "").ilike("%" + term + "%"),
+            )
+        )
+
     try:
         if terms:
             ids = await search_template_ids(filters or {})
@@ -300,7 +310,7 @@ async def find_template_tenders(session: AsyncSession, filters: dict) -> list[Te
                 return []
             stmt = stmt.where(Tender.id.in_([uuid.UUID(value) for value in ids]))
     except IndexUnavailableError:
-        # Fallback по тексту карточки. В этом режиме OCR-вложения не ищутся.
+        # Fallback по тексту карточки и актуальным версиям вложений в PostgreSQL.
         term_clauses = [
             or_(
                 Tender.title.ilike("%" + term + "%"),
@@ -312,6 +322,7 @@ async def find_template_tenders(session: AsyncSession, filters: dict) -> list[Te
                 func.coalesce(Tender.payment_terms, "").ilike("%" + term + "%"),
                 func.coalesce(Tender.bid_security_form, "").ilike("%" + term + "%"),
                 func.coalesce(Tender.contract_security_form, "").ilike("%" + term + "%"),
+                document_contains(term),
             )
             for term in terms
         ]
@@ -331,7 +342,9 @@ async def find_template_tenders(session: AsyncSession, filters: dict) -> list[Te
             func.coalesce(Tender.payment_terms, "").ilike("%" + str(term) + "%"),
             func.coalesce(Tender.bid_security_form, "").ilike("%" + str(term) + "%"),
             func.coalesce(Tender.contract_security_form, "").ilike("%" + str(term) + "%"),
+            document_contains(str(term)),
         ))
+
     return list((await session.execute(stmt)).scalars().unique().all())
 
 

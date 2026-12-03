@@ -30,10 +30,13 @@ from app.models import (
     SearchTemplate,
     Tender,
     TenderChange,
+    TenderDocument,
     TenderLaw,
     User,
 )
 from app.security import hash_password
+import app.services.search_monitoring as search_monitoring
+from app.services.search_index import IndexUnavailableError
 from app.services.search_monitoring import run_template_monitoring
 
 REGION = "Саратовская область"
@@ -187,3 +190,54 @@ async def test_second_run_notifies_when_existing_matching_tender_changes(db_sess
     assert notifications[0].user_id == user.id
     assert "Изменена закупка" in notifications[0].title
     assert "НМЦК" in notifications[0].body
+
+
+
+@pytest.mark.asyncio
+async def test_postgres_fallback_searches_current_document_text_and_applies_exclusions(db_session, monkeypatch):
+    included = await _make_tender(
+        db_session,
+        registry_number="TEST-MON-DOC-0001",
+        region=REGION,
+        created_at=datetime.now(timezone.utc),
+    )
+    excluded = await _make_tender(
+        db_session,
+        registry_number="TEST-MON-DOC-0002",
+        region=REGION,
+        created_at=datetime.now(timezone.utc),
+    )
+    db_session.add_all([
+        TenderDocument(
+            tender_id=included.id,
+            file_name="ТЗ.pdf",
+            file_url="https://example.test/1.pdf",
+            is_indexed=True,
+            is_current=True,
+            extracted_text="Насосы промышленного назначения",
+        ),
+        TenderDocument(
+            tender_id=excluded.id,
+            file_name="ТЗ.pdf",
+            file_url="https://example.test/2.pdf",
+            is_indexed=True,
+            is_current=True,
+            extracted_text="Насосы и компрессоры",
+        ),
+    ])
+    await db_session.flush()
+
+    async def unavailable(_filters):
+        raise IndexUnavailableError("OpenSearch is unavailable")
+
+    monkeypatch.setattr(search_monitoring, "search_template_ids", unavailable)
+    results = await search_monitoring.find_template_tenders(
+        db_session,
+        {
+            "include_terms": ["насосы"],
+            "exclude_terms": ["компрессоры"],
+            "match_mode": "all",
+            "regions": [REGION],
+        },
+    )
+    assert [item.id for item in results] == [included.id]
