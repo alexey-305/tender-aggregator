@@ -46,9 +46,9 @@ EXPORT_COLUMNS = {
     "currency": ("Валюта", lambda t: t.currency),
     "procedure_type": ("Способ закупки", lambda t: t.procedure_type.value if t.procedure_type else None),
     "status": ("Статус закупки", lambda t: t.status.value if t.status else None),
-    "submission_end_date": ("Окончание подачи заявок", lambda t: _excel_datetime(t.submission_end_date)),
-    "procedure_date": ("Дата процедуры", lambda t: _excel_datetime(t.procedure_date)),
-    "results_date": ("Дата подведения итогов", lambda t: _excel_datetime(t.results_date)),
+    "submission_end_date": ("Окончание подачи заявок", lambda t: _excel_datetime(t.submission_end_date, t.submission_end_date_has_time)),
+    "procedure_date": ("Дата процедуры", lambda t: _excel_datetime(t.procedure_date, t.procedure_date_has_time)),
+    "results_date": ("Дата подведения итогов", lambda t: _excel_datetime(t.results_date, t.results_date_has_time)),
     "platform": ("Электронная площадка", lambda t: t.platform.name if t.platform else None),
     "source_url": ("Ссылка на закупку", lambda t: t.source_url),
     "bid_security_amount": ("Обеспечение заявки", lambda t: float(t.bid_security_amount) if t.bid_security_amount is not None else None),
@@ -74,12 +74,12 @@ EXPORT_COLUMNS = {
 }
 
 
-def _excel_datetime(value):
+def _excel_datetime(value, has_time: bool = True):
     if value is None:
         return None
     if value.tzinfo is not None:
         value = value.astimezone(timezone(timedelta(hours=3))).replace(tzinfo=None)
-    return value
+    return value if has_time else value.date()
 
 
 @router.get("/export.xlsx")
