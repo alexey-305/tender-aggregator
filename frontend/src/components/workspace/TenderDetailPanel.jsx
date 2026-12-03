@@ -290,24 +290,65 @@ export default function TenderDetailPanel({
             <div className="detail-key-fact">
               <div className="detail-key-fact__label">Обеспечение заявки</div>
               <div className="detail-key-fact__value">
-                {tender.bid_security_amount
-                  ? formatMoney(tender.bid_security_amount, tender.currency)
-                  : !isFz44
-                  ? "Указано в документации"
-                  : "—"}
+                {tender.bid_security_required === false
+                  ? "Не требуется"
+                  : tender.bid_security_amount != null && Number(tender.bid_security_amount) > 0
+                    ? formatMoney(tender.bid_security_amount, tender.currency)
+                    : tender.bid_security_required === true
+                      ? "Требуется, сумма не указана"
+                      : !isFz44 ? "Указано в документации" : "—"}
+              </div>
+            </div>
+            <div className="detail-key-fact">
+              <div className="detail-key-fact__label">Процент обеспечения заявки</div>
+              <div className="detail-key-fact__value">
+                {tender.bid_security_percent != null
+                  ? `${tender.bid_security_percent}%`
+                  : !isFz44 ? "Указано в документации" : "—"}
               </div>
             </div>
             <div className="detail-key-fact">
               <div className="detail-key-fact__label">Обеспечение исполнения контракта</div>
               <div className="detail-key-fact__value">
-                {tender.contract_security_amount
-                  ? formatMoney(tender.contract_security_amount, tender.currency)
-                  : !isFz44
-                  ? "Указано в документации"
-                  : "—"}
+                {tender.contract_security_required === false
+                  ? "Не требуется"
+                  : tender.contract_security_amount != null && Number(tender.contract_security_amount) > 0
+                    ? formatMoney(tender.contract_security_amount, tender.currency)
+                    : tender.contract_security_required === true
+                      ? "Требуется, сумма не указана"
+                      : !isFz44 ? "Указано в документации" : "—"}
               </div>
             </div>
-
+            <div className="detail-key-fact">
+              <div className="detail-key-fact__label">Процент обеспечения контракта</div>
+              <div className="detail-key-fact__value">
+                {tender.contract_security_percent != null
+                  ? `${tender.contract_security_percent}%`
+                  : !isFz44 ? "Указано в документации" : "—"}
+              </div>
+            </div>
+            <div className="detail-key-fact">
+              <div className="detail-key-fact__label">Независимая гарантия</div>
+              <div className="detail-key-fact__value">
+                {tender.independent_guarantee_required === true
+                  ? "Требуется"
+                  : tender.independent_guarantee_required === false
+                    ? "Не требуется"
+                    : !isFz44 ? "Указано в документации" : "—"}
+              </div>
+            </div>
+            {tender.bid_security_form && (
+              <div className="detail-key-fact">
+                <div className="detail-key-fact__label">Форма обеспечения заявки</div>
+                <div className="detail-key-fact__value">{tender.bid_security_form}</div>
+              </div>
+            )}
+            {tender.contract_security_form && (
+              <div className="detail-key-fact">
+                <div className="detail-key-fact__label">Форма обеспечения контракта</div>
+                <div className="detail-key-fact__value">{tender.contract_security_form}</div>
+              </div>
+            )}
             <div className="detail-key-fact">
               <div className="detail-key-fact__label">Площадка</div>
               <div className="detail-key-fact__value">{tender.platform?.name || "—"}</div>
