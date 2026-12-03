@@ -480,3 +480,26 @@ async def test_procurement_category_filter_does_not_treat_unknown_as_goods(db_se
 
     ids = await _run(db_session, {"procurement_categories": ["goods"]})
     assert str(unknown.id) not in ids
+
+
+
+@pytest.mark.asyncio
+async def test_payment_delay_day_range_excludes_unknown_values(db_session):
+    fast = await _make_tender(
+        db_session, registry_number="TEST-KEYS-PAYMENT-DAYS-01", payment_after_delivery_days=15,
+    )
+    slow = await _make_tender(
+        db_session, registry_number="TEST-KEYS-PAYMENT-DAYS-02", payment_after_delivery_days=60,
+    )
+    unknown = await _make_tender(
+        db_session, registry_number="TEST-KEYS-PAYMENT-DAYS-03", payment_after_delivery_days=None,
+    )
+    await db_session.commit()
+
+    ids = await _run(db_session, {
+        "payment_after_delivery_days_min": 10,
+        "payment_after_delivery_days_max": 30,
+    })
+    assert str(fast.id) in ids
+    assert str(slow.id) not in ids
+    assert str(unknown.id) not in ids

@@ -54,6 +54,8 @@ const EMPTY_FORM = {
   bid_security_percent_min: "",
   contract_security_percent_min: "",
   payment_terms_contains: "",
+  payment_after_delivery_days_min: "",
+  payment_after_delivery_days_max: "",
   participant_requirements_contains: "",
   advantages_contains: "",
   delivery_address_contains: "",
@@ -98,6 +100,8 @@ function buildFilters(form) {
   if (form.bid_security_percent_min !== "") filters.bid_security_percent_min = Number(form.bid_security_percent_min);
   if (form.contract_security_percent_min !== "") filters.contract_security_percent_min = Number(form.contract_security_percent_min);
   if (form.payment_terms_contains.trim()) filters.payment_terms_contains = form.payment_terms_contains.trim();
+  if (form.payment_after_delivery_days_min !== "") filters.payment_after_delivery_days_min = Number(form.payment_after_delivery_days_min);
+  if (form.payment_after_delivery_days_max !== "") filters.payment_after_delivery_days_max = Number(form.payment_after_delivery_days_max);
   if (form.participant_requirements_contains.trim()) filters.participant_requirements_contains = form.participant_requirements_contains.trim();
   if (form.advantages_contains.trim()) filters.advantages_contains = form.advantages_contains.trim();
   if (form.delivery_address_contains.trim()) filters.delivery_address_contains = form.delivery_address_contains.trim();
@@ -138,6 +142,8 @@ function describeFilters(filters) {
   if (filters.bid_security_percent_min != null) parts.push(`обеспечение заявки от ${filters.bid_security_percent_min}%`);
   if (filters.contract_security_percent_min != null) parts.push(`обеспечение контракта от ${filters.contract_security_percent_min}%`);
   if (filters.payment_terms_contains) parts.push(`оплата: ${filters.payment_terms_contains}`);
+  if (filters.payment_after_delivery_days_min != null) parts.push(`оплата после поставки от ${filters.payment_after_delivery_days_min} дн.`);
+  if (filters.payment_after_delivery_days_max != null) parts.push(`оплата после поставки до ${filters.payment_after_delivery_days_max} дн.`);
   if (filters.participant_requirements_contains) parts.push(`требования: ${filters.participant_requirements_contains}`);
   if (filters.advantages_contains) parts.push(`преимущества: ${filters.advantages_contains}`);
   if (filters.delivery_address_contains) parts.push(`место поставки: ${filters.delivery_address_contains}`);
@@ -264,6 +270,8 @@ export default function SearchTemplatesPage() {
       bid_security_percent_min: filters.bid_security_percent_min ?? "",
       contract_security_percent_min: filters.contract_security_percent_min ?? "",
       payment_terms_contains: filters.payment_terms_contains || "",
+      payment_after_delivery_days_min: filters.payment_after_delivery_days_min ?? "",
+      payment_after_delivery_days_max: filters.payment_after_delivery_days_max ?? "",
       participant_requirements_contains: filters.participant_requirements_contains || "",
       advantages_contains: filters.advantages_contains || "",
       delivery_address_contains: filters.delivery_address_contains || "",
@@ -458,6 +466,11 @@ export default function SearchTemplatesPage() {
           </select>
           <small>Выбирайте несколько категорий с Ctrl/Command. Неопределённые по тексту позиции не считаются совпадением.</small>
         </label>
+        <div className="saved-key-form__field">
+          <span>Срок оплаты после поставки, дней</span>
+          <input type="number" min="0" max="3650" placeholder="От" value={form.payment_after_delivery_days_min} onChange={set("payment_after_delivery_days_min")} />
+          <input type="number" min="0" max="3650" placeholder="До" value={form.payment_after_delivery_days_max} onChange={set("payment_after_delivery_days_max")} />
+        </div>
         <input type="text" placeholder="Условия оплаты содержат…" value={form.payment_terms_contains} onChange={set("payment_terms_contains")} />
         <input type="text" placeholder="Требования к участникам содержат…" value={form.participant_requirements_contains} onChange={set("participant_requirements_contains")} />
         <input type="text" placeholder="Преимущества содержат…" value={form.advantages_contains} onChange={set("advantages_contains")} />

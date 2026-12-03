@@ -73,6 +73,7 @@ REPORT_SYSTEM_PROMPT = """\
      "text": "условие своими словами",
      "percent": 30.0,
      "amount": 10000.0,
+     "days_after_delivery": 30,
      "required": true,
      "form": "независимая гарантия или денежные средства",
      "source_document_id": "<uuid документа>",
@@ -264,6 +265,11 @@ def _parse_report_json(raw_text: str, known_documents: dict[uuid.UUID, str]) -> 
                             raise AIAnalysisError(f"Поле {numeric_key} должно быть числом") from exc
                         if number < 0 or (numeric_key == "percent" and number > 100):
                             raise AIAnalysisError(f"Недопустимое значение {numeric_key}: {value!r}")
+                days = item.get("days_after_delivery")
+                if days is not None and (
+                    isinstance(days, bool) or not isinstance(days, int) or days < 0 or days > 3650
+                ):
+                    raise AIAnalysisError(f"Недопустимое значение days_after_delivery: {days!r}")
 
     return data
 
@@ -337,6 +343,8 @@ async def generate_ai_report(
             financial_fields["independent_guarantee_required"] = item["required"]
         elif condition_type == "payment_terms" and item.get("text"):
             financial_fields["payment_terms"] = item["text"]
+            if item.get("days_after_delivery") is not None:
+                financial_fields["payment_after_delivery_days"] = int(item["days_after_delivery"])
 
     if financial_fields:
         from app.models import ChangeKind, TenderChange

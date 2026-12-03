@@ -247,6 +247,7 @@ async def test_ai_financial_conditions_update_only_source_verified_fields(db_ses
         db_session,
         text=(
             "Аванс составляет 30 процентов от цены контракта. "
+            "Срок оплаты составляет 30 дней после поставки. "
             "Обеспечение контракта предоставляется в форме независимой гарантии."
         ),
     )
@@ -263,6 +264,13 @@ async def test_ai_financial_conditions_update_only_source_verified_fields(db_ses
                 "percent": 30,
                 "source_document_id": str(document.id),
                 "quote": "Аванс составляет 30 процентов",
+            },
+            {
+                "type": "payment_terms",
+                "text": "Оплата в течение 30 дней после поставки",
+                "days_after_delivery": 30,
+                "source_document_id": str(document.id),
+                "quote": "Срок оплаты составляет 30 дней после поставки.",
             },
             {
                 "type": "contract_security",
@@ -295,6 +303,8 @@ async def test_ai_financial_conditions_update_only_source_verified_fields(db_ses
     assert float(tender.contract_security_percent) == 5
     assert tender.contract_security_form == "независимая гарантия"
     assert tender.independent_guarantee_required is True
+    assert tender.payment_after_delivery_days == 30
+    assert tender.payment_terms == "Оплата в течение 30 дней после поставки"
     assert tender.bid_security_required is None
 
 

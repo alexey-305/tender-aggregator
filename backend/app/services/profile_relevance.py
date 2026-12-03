@@ -130,6 +130,19 @@ def build_profile_relevance(tenders: Iterable, filters: dict, document_matches: 
             actual = set(str(value) for value in _as_list(tender.national_regime))
             confirm(bool(required & actual), "Национальный режим совпадает")
 
+        if filters.get("payment_after_delivery_days_min") is not None or filters.get("payment_after_delivery_days_max") is not None:
+            days = tender.payment_after_delivery_days
+            lower_ok = filters.get("payment_after_delivery_days_min") is None or (
+                days is not None and days >= int(filters["payment_after_delivery_days_min"])
+            )
+            upper_ok = filters.get("payment_after_delivery_days_max") is None or (
+                days is not None and days <= int(filters["payment_after_delivery_days_max"])
+            )
+            confirm(
+                lower_ok and upper_ok,
+                f"Срок оплаты после поставки: {days} дн." if days is not None else "Срок оплаты после поставки не определён",
+            )
+
         for key, field, label in (
             ("payment_terms_contains", "payment_terms", "Условия оплаты"),
             ("participant_requirements_contains", "participant_requirements", "Требования к участникам"),

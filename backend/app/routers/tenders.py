@@ -67,6 +67,7 @@ EXPORT_COLUMNS = {
     "participant_requirements": ("Требования к участникам", lambda t: t.participant_requirements),
     "advantages": ("Преимущества", lambda t: t.advantages),
     "payment_terms": ("Условия оплаты", lambda t: t.payment_terms),
+    "payment_after_delivery_days": ("Срок оплаты после поставки, дней", lambda t: t.payment_after_delivery_days),
     "winner": ("Победитель", lambda t: t.winner_organization.name if t.winner_organization else None),
     "final_price": ("Цена контракта", lambda t: float(t.final_price) if t.final_price is not None else None),
     "participants_count": ("Количество участников", lambda t: t.participants_count),
