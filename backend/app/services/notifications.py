@@ -180,7 +180,7 @@ def build_digest(items: list[ReminderItem]) -> tuple[str, str]:
         elif isinstance(item.deadline, datetime) and item.deadline_has_time:
             deadline_text = f"срок — {_as_aware_utc(item.deadline).astimezone(MOSCOW_TZ):%d.%m.%Y %H:%M} (МСК)"
         elif isinstance(item.deadline, datetime):
-            deadline_text = f"срок — {_as_aware_utc(item.deadline).astimezone(MOSCOW_TZ):%d.%m.%Y}
+            deadline_text = f"срок — {_as_aware_utc(item.deadline).astimezone(MOSCOW_TZ):%d.%m.%Y}"
         else:
             deadline_text = f"срок — {item.deadline:%d.%m.%Y}"
         link = f"{settings.frontend_base_url}/?tender={item.tender.id}"
