@@ -235,7 +235,7 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
     status_code = _text(_child(data, "status"))
     if status_code and status_code not in _STATUS_MAP:
         logger.warning(
-            "[eis223] неизвестный код статуса извещения %s: %r — используется PUBLISHED по умолчанию",
+            "[eis223] неизвестный код статуса извещения %s: %r — сохраняем UNKNOWN, не предполагаем PUBLISHED",
             registration_number,
             status_code,
         )
