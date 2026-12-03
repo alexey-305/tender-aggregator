@@ -565,6 +565,7 @@ class Eis223Connector(BaseConnector):
         return {
             "title": (data.get("subject") or "")[:1024] or card.external_id,
             "subject": data.get("subject") or "",
+            "procurement_category": data.get("procurement_category"),
             "law": TenderLaw.FZ_223,
             "procedure_type": procedure_type,
             "status": status,
