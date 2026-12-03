@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 from pydantic import EmailStr
 
-from app.models import AccountRole, NotificationChannel, OrganizationRole, ProcedureType, TenderLaw, TenderStatus, WorkboardStatus
+from app.models import AccountRole, ChangeKind, NotificationChannel, OrganizationRole, ProcedureType, TenderLaw, TenderStatus, WorkboardStatus
 
 
 class AccountOut(BaseModel):
@@ -289,6 +289,17 @@ class TenderProtocolOut(BaseModel):
     # структуру (обезличенные заявки, без организации/ФИО победителя).
     commission_members: list[dict] = []
     applications: list[dict] = []
+
+
+class TenderChangeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    kind: ChangeKind
+    field_name: str
+    old_value: str | None = None
+    new_value: str | None = None
+    detected_at: datetime
 
 
 class DocumentMatchOut(BaseModel):

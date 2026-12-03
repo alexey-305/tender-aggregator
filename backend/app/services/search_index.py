@@ -377,37 +377,7 @@ async def search_template_ids(filters: dict[str, Any], *, limit: int = 10000) ->
     boolean = {"must": must or ([{"bool": {"should": should, "minimum_should_match": 1}}] if should else [{"match_all": {}}])}
     if must_not:
         boolean["must_not"] = must_not
-    for field, key in (("law", "laws"), ("status", "statuses"), ("procedure_type", "procedure_types")):
-        values = filters.get(key)
-        if values:
-            if isinstance(values, str):
-                values = [values]
-            boolean.setdefault("filter", []).append({"terms": {field: values}})
-    if filters.get("min_nmck") is not None:
-        boolean.setdefault("filter", []).append({"range": {"nmck": {"gte": filters["min_nmck"]}}})
-    if filters.get("max_nmck") is not None:
-        boolean.setdefault("filter", []).append({"range": {"nmck": {"lte": filters["max_nmck"]}}})
-    for key, field in (
-        ("sme_only", "sme_only"),
-        ("bid_security", "bid_security_required"),
-        ("contract_security", "contract_security_required"),
-        ("independent_guarantee", "independent_guarantee_required"),
-    ):
-        value = filters.get(key)
-        if key == "sme_only" and value is not None:
-            boolean.setdefault("filter", []).append({"term": {field: bool(value)}})
-        elif value == "has":
-            boolean.setdefault("filter", []).append({"term": {field: True}})
-        elif value == "none":
-            boolean.setdefault("filter", []).append({"term": {field: False}})
-    if filters.get("advance_percent_min") is not None:
-        boolean.setdefault("filter", []).append({"range": {"advance_percent": {"gte": filters["advance_percent_min"]}}})
-    for key, field in (("national_regime", "national_regime"),):
-        values = filters.get(key)
-        if values:
-            if isinstance(values, str):
-                values = [values]
-            boolean.setdefault("filter", []).append({"terms": {field: values}})
+
 
     client = _client()
     try:

@@ -1,4 +1,4 @@
-"""add independent guarantee and security form fields
+"""add independent guarantee and security percentage fields
 
 Revision ID: f9a0b1c2d3e4
 Revises: e8f9a0b1c2d3

@@ -199,6 +199,8 @@ def _parse_report_json(raw_text: str, known_documents: dict[uuid.UUID, str]) -> 
         if not isinstance(items, list):
             raise AIAnalysisError(f"Поле '{category}' должно быть списком, получено: {type(items).__name__}")
         for item in items:
+            if not isinstance(item, dict):
+                raise AIAnalysisError(f"Элемент в '{category}' должен быть JSON-объектом")
             if "source_document_id" not in item:
                 raise AIAnalysisError(f"Элемент в '{category}' без source_document_id: {item}")
             try:

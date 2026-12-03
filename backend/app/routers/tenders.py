@@ -13,8 +13,8 @@ from openpyxl.styles import Font
 
 from app.database import get_db
 from app.deps import get_optional_current_account_id
-from app.models import Organization, ProcedureType, Tender, TenderDocument, TenderFavorite, TenderLaw, TenderProtocol, TenderStatus
-from app.schemas import TenderDocumentOut, TenderListResponse, TenderOut, TenderProtocolOut, TenderUpdate
+from app.models import ChangeKind, Organization, ProcedureType, Tender, TenderChange, TenderDocument, TenderFavorite, TenderLaw, TenderProtocol, TenderStatus
+from app.schemas import TenderChangeOut, TenderDocumentOut, TenderListResponse, TenderOut, TenderProtocolOut, TenderUpdate
 from app.services.search_index import IndexUnavailableError, search_tenders
 from app.services.document_matches import build_document_matches
 

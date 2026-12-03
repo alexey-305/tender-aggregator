@@ -82,6 +82,7 @@ export const api = {
     request(`/tenders/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   listTenderDocuments: (id) => request(`/tenders/${id}/documents`),
   listTenderProtocols: (id) => request(`/tenders/${id}/protocols`),
+  listTenderChanges: (id) => request(`/tenders/${id}/changes`),
   downloadTenders: async (ids, columns) => {
     const params = new URLSearchParams();
     ids.forEach((id) => params.append("ids", id));

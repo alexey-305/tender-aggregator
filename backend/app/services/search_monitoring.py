@@ -97,6 +97,8 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
         ))
 
     laws = filters.get("laws") or ([filters["law"]] if filters.get("law") else [])
+    if isinstance(laws, str):
+        laws = [laws]
     if laws:
         stmt = stmt.where(Tender.law.in_([TenderLaw(x) for x in laws]))
 
@@ -105,6 +107,8 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
         stmt = stmt.where(Tender.status == TenderStatus(status))
 
     regions = filters.get("regions") or ([filters["region"]] if filters.get("region") else [])
+    if isinstance(regions, str):
+        regions = [regions]
     if regions:
         stmt = stmt.where(or_(*[Tender.region.ilike(f"%{value}%") for value in regions]))
 
@@ -130,10 +134,6 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
     if max_nmck is not None:
         stmt = stmt.where(Tender.nmck <= max_nmck)
 
-    is_favorite = filters.get("is_favorite")
-    if is_favorite is not None:
-        stmt = stmt.where(Tender.is_favorite == bool(is_favorite))
-
     # ОКПД2 — классический критерий "ключа" на рынке (аналогично Тендерплан/
     # Сельдон): код задаётся префиксом группы (например "26" или "26.20"), а
     # не точным совпадением, поэтому ILIKE "26%", а не точное равенство.
@@ -152,10 +152,14 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
         stmt = stmt.where(or_(*code_conditions, Tender.id.in_(lot_match)))
 
     procedure_types = filters.get("procedure_types") or ([filters["procedure_type"]] if filters.get("procedure_type") else [])
+    if isinstance(procedure_types, str):
+        procedure_types = [procedure_types]
     if procedure_types:
         stmt = stmt.where(Tender.procedure_type.in_([ProcedureType(x) for x in procedure_types]))
 
     statuses = filters.get("statuses") or ([filters["status"]] if filters.get("status") else [])
+    if isinstance(statuses, str):
+        statuses = [statuses]
     if statuses:
         stmt = stmt.where(Tender.status.in_([TenderStatus(x) for x in statuses]))
 
@@ -251,13 +255,6 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
             for value in national_regimes
         ]))
 
-    deadline_from = filters.get("submission_deadline_from")
-    deadline_to = filters.get("submission_deadline_to")
-    if deadline_from:
-        stmt = stmt.where(Tender.submission_end_date >= datetime.fromisoformat(str(deadline_from)))
-    if deadline_to:
-        stmt = stmt.where(Tender.submission_end_date <= datetime.fromisoformat(str(deadline_to)))
-
     if filters.get("active_only"):
         now = datetime.now(timezone.utc)
         stmt = stmt.where(
@@ -293,13 +290,6 @@ async def find_template_tenders(session: AsyncSession, filters: dict) -> list[Te
             if not ids:
                 return []
             stmt = stmt.where(Tender.id.in_([uuid.UUID(value) for value in ids]))
-        if excluded and not terms:
-            for term in excluded:
-                stmt = stmt.where(~or_(
-                    Tender.title.ilike("%" + str(term) + "%"),
-                    Tender.subject.ilike("%" + str(term) + "%"),
-                    Tender.description.ilike("%" + str(term) + "%"),
-                ))
     except IndexUnavailableError:
         # Fallback по тексту карточки. В этом режиме OCR-вложения не ищутся.
         term_clauses = [
@@ -315,12 +305,12 @@ async def find_template_tenders(session: AsyncSession, filters: dict) -> list[Te
                 stmt = stmt.where(or_(*term_clauses))
             else:
                 stmt = stmt.where(and_(*term_clauses))
-        for term in excluded:
-            stmt = stmt.where(~or_(
-                Tender.title.ilike("%" + str(term) + "%"),
-                Tender.subject.ilike("%" + str(term) + "%"),
-                Tender.description.ilike("%" + str(term) + "%"),
-            ))
+    for term in excluded:
+        stmt = stmt.where(~or_(
+            Tender.title.ilike("%" + str(term) + "%"),
+            Tender.subject.ilike("%" + str(term) + "%"),
+            Tender.description.ilike("%" + str(term) + "%"),
+        ))
     return list((await session.execute(stmt)).scalars().unique().all())
 
 

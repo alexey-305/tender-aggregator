@@ -49,6 +49,7 @@ const SECTION_ICONS = {
   "Итоги определения поставщика": "🏆",
   "Протокол": "📋",
   "Документы": "📎",
+  "История изменений": "🕘",
   "Метки": "🏷️",
 };
 
@@ -105,6 +106,7 @@ export default function TenderDetailPanel({
   const [tender, setTender] = useState(null);
   const [documents, setDocuments] = useState([]);
   const [protocols, setProtocols] = useState([]);
+  const [changes, setChanges] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [statusBusy, setStatusBusy] = useState(false);
@@ -121,12 +123,14 @@ export default function TenderDetailPanel({
       api.getTender(tenderId),
       api.listTenderDocuments(tenderId).catch(() => []),
       api.listTenderProtocols(tenderId).catch(() => []),
+      api.listTenderChanges(tenderId).catch(() => []),
     ])
-      .then(([t, docs, protocolRows]) => {
+      .then(([t, docs, protocolRows, changeRows]) => {
         if (cancelled) return;
         setTender(t);
         setDocuments(docs);
         setProtocols(protocolRows);
+        setChanges(changeRows);
       })
       .catch((err) => {
         if (err instanceof ApiError && err.status === 401) return;
@@ -283,7 +287,7 @@ export default function TenderDetailPanel({
           </div>
 
           <TenderAIAnalysis tenderId={tender.id} documents={documents} />
-          {renderOrderedBlocks(tender, documents, protocols, isFz44)}
+          {renderOrderedBlocks(tender, documents, protocols, isFz44, changes)}
         </div>
 
         <aside className="detail-rail">
@@ -357,7 +361,7 @@ export default function TenderDetailPanel({
 // Блоки собраны в словарь и расставляются по одному из двух порядков (см.
 // комментарий в начале файла) — так порядок виден одним взглядом в
 // _FZ44_ORDER/_OTHER_ORDER, а не угадывается по расположению JSX ниже.
-function renderOrderedBlocks(tender, documents, protocols, isFz44) {
+function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = []) {
   const blocks = {
     customer: (tender.customer || tender.delivery_address) && (
       <div className="detail-section" key="customer">
@@ -532,6 +536,30 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44) {
       </div>
     ),
 
+    history: changes.length > 0 && (
+      <div className="detail-section" key="history">
+        <SectionTitle>История изменений ({changes.length})</SectionTitle>
+        {changes.map((change) => (
+          <div className="detail-change" key={change.id}>
+            <time>{formatDateTime(change.detected_at)}</time>
+            <strong>{({
+              nmck: "НМЦК",
+              submission_end_date: "Срок подачи заявок",
+              document: "Добавлен документ",
+              lot_added: "Добавлена позиция",
+              protocol: "Обновлён протокол",
+              final_price: "Итоговая цена",
+              participants_count: "Количество участников",
+              payment_terms: "Условия оплаты",
+              advance_percent: "Аванс",
+              independent_guarantee_required: "Независимая гарантия",
+            })[change.field_name] || change.field_name}</strong>
+            <span>{change.old_value ? `Было: ${change.old_value} → ` : ""}{change.new_value || "Значение изменено"}</span>
+          </div>
+        ))}
+      </div>
+    ),
+
     documents: documents.length > 0 && (
       <div className="detail-section" key="documents">
         <SectionTitle>Документы ({documents.length})</SectionTitle>
@@ -549,8 +577,8 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44) {
   };
 
   const order = isFz44
-    ? ["customer", "contacts", "lots", "schedule", "description", "requirements", "advantages", "results", "protocol", "documents"]
-    : ["schedule", "customer", "contacts", "lots", "description", "requirements", "results", "protocol", "documents"];
+    ? ["customer", "contacts", "lots", "schedule", "description", "requirements", "advantages", "results", "protocol", "history", "documents"]
+    : ["schedule", "customer", "contacts", "lots", "description", "requirements", "results", "protocol", "history", "documents"];
 
   return order.map((key) => blocks[key]).filter(Boolean);
 }
