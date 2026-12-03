@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import select
 
 from app.connectors.base import RawTenderCard
-from app.models import ElectronicPlatform, Tender, TenderChange, TenderDocument, TenderLaw, TenderLot, TenderOrigin, TenderVersion
+from app.models import ChangeKind, ElectronicPlatform, Tender, TenderChange, TenderDocument, TenderLaw, TenderLot, TenderOrigin, TenderVersion
 from app.services.dedup import upsert_tender_from_card
 
 REGISTRY_NUMBER = "TEST-0000000000000001"
@@ -91,7 +91,11 @@ async def test_field_change_is_recorded_as_new_version(db_session):
     assert r2.changed_fields == ["title"]
     title_change = (
         await db_session.execute(
-            select(TenderChange).where(TenderChange.tender_id == r1.tender.id, TenderChange.field_name == "title")
+            select(TenderChange).where(
+                TenderChange.tender_id == r1.tender.id,
+                TenderChange.field_name == "title",
+                TenderChange.kind == ChangeKind.FIELD_UPDATED,
+            )
         )
     ).scalar_one()
     assert title_change.old_value == "Старое название"

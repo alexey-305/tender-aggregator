@@ -432,7 +432,7 @@ def test_extract_tender_defaults_maps_to_real_tender_columns():
     assert defaults["sme_only"] is True
     assert defaults["participant_requirements"] == "Только субъекты МСП"
     assert defaults["national_regime"] == ["restriction"]
-    assert defaults["delivery_region"] == "Саратовская   обл"
+    assert defaults["delivery_region"] == "Саратовская обл"
     assert defaults["contact_person"] == "КУКУШКИН М. А."
     assert defaults["contact_phone"] == "+7 (8453) 568366"
     assert defaults["contact_email"] == "promeco-engels@yandex.ru"
