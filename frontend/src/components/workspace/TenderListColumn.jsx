@@ -18,6 +18,22 @@ export default function TenderListColumn({
   const [error, setError] = useState(null);
   const [q, setQ] = useState("");
   const [activeOnly, setActiveOnly] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [showCompare, setShowCompare] = useState(false);
+  const [showExport, setShowExport] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportError, setExportError] = useState(null);
+  const [exportColumns, setExportColumns] = useState([
+    "registry_number", "law", "subject", "customer_name", "customer_inn",
+    "nmck", "submission_end_date", "procedure_type", "region",
+  ]);
+  const selectedTenders = data.items.filter((item) => selectedIds.includes(item.id));
+
+  useEffect(() => {
+    setSelectedIds([]);
+    setShowCompare(false);
+    setShowExport(false);
+  }, [activeKey]);
 
   useEffect(() => {
     if (!activeKey) return;
@@ -57,6 +73,15 @@ export default function TenderListColumn({
         <h2>{activeKey?.label || "Тендеры"}</h2>
         <span className="workspace-list__total">{data.total} найдено</span>
       </div>
+      <div className="workspace-list__tools">
+        <span>{selectedIds.length ? `Выбрано: ${selectedIds.length}` : "Выберите закупки для действий"}</span>
+        <button type="button" disabled={selectedTenders.length < 2 || selectedTenders.length > 5} onClick={() => setShowCompare(true)}>
+          Сравнить
+        </button>
+        <button type="button" disabled={!data.items.length} onClick={() => { setExportError(null); setShowExport(true); }}>
+          Экспорт Excel
+        </button>
+      </div>
 
       {activeKey?.type === "builtin" && (
         <>
@@ -92,15 +117,26 @@ export default function TenderListColumn({
             const saved = savedByTenderId?.get(tender.id);
             const color = saved ? statusColors?.[saved.status] : null;
             return (
-              <button
-                key={tender.id}
-                type="button"
-                className={
-                  "workspace-list__card" + (selectedId === tender.id ? " workspace-list__card--active" : "")
-                }
-                style={color ? { borderLeft: `4px solid ${color}` } : undefined}
-                onClick={() => onSelectTender(tender.id)}
-              >
+              <div className="workspace-list__card-wrap" key={tender.id}>
+                <label className="workspace-list__select" title="Выбрать закупку">
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.includes(tender.id)}
+                    onChange={(event) => setSelectedIds((prev) =>
+                      event.target.checked
+                        ? [...prev, tender.id]
+                        : prev.filter((id) => id !== tender.id)
+                    )}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className={
+                    "workspace-list__card" + (selectedId === tender.id ? " workspace-list__card--active" : "")
+                  }
+                  style={color ? { borderLeft: `4px solid ${color}` } : undefined}
+                  onClick={() => onSelectTender(tender.id)}
+                >
                 <div className="workspace-list__card-top">
                   <span className="workspace-list__card-law">{tender.law}</span>
                   {tender.is_favorite && <span title="Избранное">⭐</span>}
@@ -125,11 +161,179 @@ export default function TenderListColumn({
                     </span>
                   )}
                 </div>
-              </button>
+                </button>
+              </div>
             );
           })}
         </div>
       )}
+      {showCompare && selectedTenders.length >= 2 && selectedTenders.length <= 5 && (
+        <TenderCompareModal tenders={selectedTenders} onClose={() => setShowCompare(false)} />
+      )}
+      {showExport && (
+        <TenderExportModal
+          count={selectedTenders.length || data.items.length}
+          columns={exportColumns}
+          setColumns={setExportColumns}
+          busy={exportBusy}
+          error={exportError}
+          onClose={() => setShowExport(false)}
+          onExport={async () => {
+            const rows = selectedTenders.length ? selectedTenders : data.items;
+            setExportBusy(true);
+            setExportError(null);
+            try {
+              await api.downloadTenders(rows.map((item) => item.id), exportColumns);
+              setShowExport(false);
+            } catch (err) {
+              setExportError(err instanceof ApiError ? err.message : "Не удалось сформировать Excel");
+            } finally {
+              setExportBusy(false);
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+
+
+const COMPARE_FIELDS = [
+  ["Предмет закупки", (t) => t.subject || t.title],
+  ["Закон", (t) => t.law],
+  ["Номер извещения", (t) => t.registry_number],
+  ["Заказчик", (t) => t.customer?.name],
+  ["ИНН заказчика", (t) => t.customer?.inn],
+  ["Регион заказчика", (t) => t.region],
+  ["Регион поставки", (t) => t.delivery_region],
+  ["НМЦК", (t) => t.nmck == null ? null : formatMoney(t.nmck, t.currency)],
+  ["Способ закупки", (t) => t.procedure_type],
+  ["Окончание подачи заявок", (t) => t.submission_end_date ? new Date(t.submission_end_date).toLocaleString("ru-RU") : null],
+  ["Обеспечение заявки", (t) => t.bid_security_required == null ? "Неизвестно" : t.bid_security_required ? "Есть" : "Нет"],
+  ["Сумма обеспечения заявки", (t) => t.bid_security_amount == null ? null : formatMoney(t.bid_security_amount, t.currency)],
+  ["Обеспечение контракта", (t) => t.contract_security_required == null ? "Неизвестно" : t.contract_security_required ? "Есть" : "Нет"],
+  ["Сумма обеспечения контракта", (t) => t.contract_security_amount == null ? null : formatMoney(t.contract_security_amount, t.currency)],
+  ["Аванс, %", (t) => t.advance_percent == null ? null : `${t.advance_percent}%`],
+  ["Только для СМП", (t) => t.sme_only == null ? "Неизвестно" : t.sme_only ? "Да" : "Нет"],
+  ["Национальный режим", (t) => (t.national_regime || []).join(", ")],
+  ["ОКПД2", (t) => t.okpd2],
+  ["Место поставки", (t) => t.delivery_address],
+  ["Требования к участникам", (t) => t.participant_requirements],
+  ["Условия оплаты", (t) => t.payment_terms],
+  ["Площадка", (t) => t.platform?.name],
+  ["Количество лотов", (t) => t.lots?.length ?? 0],
+];
+
+function TenderCompareModal({ tenders, onClose }) {
+  const values = COMPARE_FIELDS.map(([label, getter]) => ({
+    label,
+    values: tenders.map((tender) => getter(tender)),
+  }));
+  return (
+    <div className="workspace-modal__backdrop" role="presentation" onClick={onClose}>
+      <section className="workspace-modal workspace-compare" role="dialog" aria-modal="true" aria-label="Сравнение закупок" onClick={(event) => event.stopPropagation()}>
+        <div className="workspace-modal__header">
+          <h3>Сравнение закупок</h3>
+          <button type="button" onClick={onClose}>Закрыть</button>
+        </div>
+        <p className="workspace-modal__hint">Различающиеся значения выделены. «Неизвестно» означает, что источник не предоставил сведения.</p>
+        <div className="workspace-compare__scroll">
+          <table className="workspace-compare__table">
+            <thead>
+              <tr>
+                <th>Параметр</th>
+                {tenders.map((tender) => <th key={tender.id}>{tender.registry_number}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {values.map((row) => {
+                const normalized = row.values.map((value) => value == null || value === "" ? "—" : String(value).trim().toLowerCase());
+                const different = new Set(normalized).size > 1;
+                return (
+                  <tr key={row.label}>
+                    <th>{row.label}</th>
+                    {row.values.map((value, index) => (
+                      <td className={different ? "workspace-compare__different" : ""} key={tenders[index].id}>
+                        {value == null || value === "" ? "—" : value}
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+const EXPORT_FIELDS = [
+  ["registry_number", "Номер закупки"],
+  ["law", "Закон"],
+  ["subject", "Предмет закупки"],
+  ["customer_name", "Заказчик"],
+  ["customer_inn", "ИНН заказчика"],
+  ["region", "Регион заказчика"],
+  ["delivery_region", "Регион поставки"],
+  ["delivery_address", "Место поставки"],
+  ["nmck", "НМЦК"],
+  ["currency", "Валюта"],
+  ["procedure_type", "Способ закупки"],
+  ["status", "Статус закупки"],
+  ["submission_end_date", "Окончание подачи заявок"],
+  ["procedure_date", "Дата процедуры"],
+  ["results_date", "Дата подведения итогов"],
+  ["platform", "Электронная площадка"],
+  ["source_url", "Ссылка на закупку"],
+  ["bid_security_amount", "Обеспечение заявки"],
+  ["contract_security_amount", "Обеспечение контракта"],
+  ["advance_percent", "Аванс, %"],
+  ["sme_only", "Только для СМП"],
+  ["national_regime", "Национальный режим"],
+  ["okpd2", "ОКПД2"],
+  ["participant_requirements", "Требования к участникам"],
+  ["advantages", "Преимущества"],
+  ["payment_terms", "Условия оплаты"],
+  ["winner", "Победитель"],
+  ["final_price", "Цена контракта"],
+  ["participants_count", "Количество участников"],
+  ["lots_count", "Количество лотов"],
+];
+
+function TenderExportModal({ count, columns, setColumns, busy, error, onClose, onExport }) {
+  return (
+    <div className="workspace-modal__backdrop" role="presentation" onClick={onClose}>
+      <section className="workspace-modal workspace-export" role="dialog" aria-modal="true" aria-label="Экспорт Excel" onClick={(event) => event.stopPropagation()}>
+        <div className="workspace-modal__header">
+          <h3>Экспорт в Excel</h3>
+          <button type="button" onClick={onClose}>Закрыть</button>
+        </div>
+        <p className="workspace-modal__hint">
+          Будет экспортировано закупок: {count}. Если ничего не выбрано, экспортируется текущий список на экране.
+        </p>
+        <div className="workspace-export__actions">
+          <button type="button" onClick={() => setColumns(EXPORT_FIELDS.map(([key]) => key))}>Выбрать все столбцы</button>
+          <button type="button" onClick={() => setColumns(["registry_number", "subject", "customer_name", "nmck"])}>Основные столбцы</button>
+        </div>
+        <div className="workspace-export__fields">
+          {EXPORT_FIELDS.map(([key, label]) => (
+            <label key={key}>
+              <input
+                type="checkbox"
+                checked={columns.includes(key)}
+                onChange={(event) => setColumns((prev) => event.target.checked ? [...prev, key] : prev.filter((value) => value !== key))}
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+        {error && <div className="ai-analysis__error">{error}</div>}
+        <div className="workspace-modal__footer">
+          <button type="button" onClick={onExport} disabled={busy || !columns.length}>{busy ? "Формирование…" : "Скачать Excel"}</button>
+        </div>
+      </section>
     </div>
   );
 }

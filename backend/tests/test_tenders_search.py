@@ -11,6 +11,9 @@ OpenSearch не поднят на его машине).
 
 from __future__ import annotations
 
+import io
+
+import openpyxl
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -278,5 +281,53 @@ async def test_favorites_are_isolated_by_account(db_session):
         assert response_b.status_code == 200
         assert response_b.json()["items"] == []
         assert detail_b.json()["is_favorite"] is False
+    finally:
+        app.dependency_overrides.clear()
+
+
+
+@pytest.mark.asyncio
+async def test_export_xlsx_respects_selected_columns_and_order(db_session):
+    first = Tender(
+        registry_number="TEST-EXPORT-0001",
+        title="Поставка насосов",
+        subject="Поставка насосов",
+        law=TenderLaw.FZ_44,
+        nmck=1250000,
+    )
+    second = Tender(
+        registry_number="TEST-EXPORT-0002",
+        title="Ремонт кровли",
+        subject="Ремонт кровли",
+        law=TenderLaw.FZ_223,
+        nmck=2500000,
+    )
+    db_session.add_all([first, second])
+    await db_session.flush()
+
+    async def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get(
+                "/api/tenders/export.xlsx",
+                params=[
+                    ("ids", str(second.id)),
+                    ("ids", str(first.id)),
+                    ("columns", "registry_number"),
+                    ("columns", "nmck"),
+                ],
+            )
+        assert response.status_code == 200
+        workbook = openpyxl.load_workbook(io.BytesIO(response.content), data_only=True)
+        sheet = workbook["Закупки"]
+        assert [cell.value for cell in sheet[1]] == ["Номер закупки", "НМЦК"]
+        assert [sheet.cell(row=row, column=1).value for row in (2, 3)] == [
+            "TEST-EXPORT-0002",
+            "TEST-EXPORT-0001",
+        ]
     finally:
         app.dependency_overrides.clear()

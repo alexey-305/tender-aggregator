@@ -82,6 +82,29 @@ export const api = {
     request(`/tenders/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   listTenderDocuments: (id) => request(`/tenders/${id}/documents`),
   listTenderProtocols: (id) => request(`/tenders/${id}/protocols`),
+  downloadTenders: async (ids, columns) => {
+    const params = new URLSearchParams();
+    ids.forEach((id) => params.append("ids", id));
+    columns.forEach((column) => params.append("columns", column));
+    const token = getToken();
+    const response = await fetch(`${BASE_URL}/tenders/export.xlsx?${params.toString()}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) {
+      let message = response.statusText;
+      try { message = (await response.json()).detail || message; } catch {}
+      throw new ApiError(response.status, message);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "tenderos-export.xlsx";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  },
   createAIReport: (tenderId) => request(`/tenders/${tenderId}/ai-reports`, { method: "POST" }),
   listAIReports: (tenderId) => request(`/tenders/${tenderId}/ai-reports`),
   listAIChatMessages: (reportId) => request(`/ai-reports/${reportId}/messages`),

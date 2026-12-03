@@ -1833,3 +1833,122 @@ body {
   line-height: 1.35;
   color: var(--muted);
 }
+
+
+.workspace-list__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 0 12px;
+}
+.workspace-list__tools span {
+  flex: 1 1 100%;
+  color: var(--muted);
+  font-size: 11px;
+}
+.workspace-list__tools button, .workspace-modal button {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 9px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 12px;
+}
+.workspace-list__tools button:disabled, .workspace-modal button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+.workspace-list__card-wrap {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 6px;
+  align-items: start;
+}
+.workspace-list__select {
+  padding-top: 13px;
+}
+.workspace-list__card-wrap .workspace-list__card {
+  width: 100%;
+  min-width: 0;
+}
+.workspace-modal__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, .45);
+}
+.workspace-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(1100px, 96vw);
+  max-height: 90vh;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, .25);
+}
+.workspace-modal__header, .workspace-modal__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.workspace-modal__header h3 {
+  margin: 0;
+}
+.workspace-modal__hint {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0;
+}
+.workspace-compare__scroll {
+  overflow: auto;
+}
+.workspace-compare__table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 700px;
+  font-size: 12px;
+}
+.workspace-compare__table th, .workspace-compare__table td {
+  border: 1px solid var(--border);
+  padding: 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.workspace-compare__table thead th, .workspace-compare__table tbody th {
+  background: var(--surface-muted, #f5f5f5);
+  font-weight: 600;
+}
+.workspace-compare__different {
+  background: rgba(245, 158, 11, .13);
+}
+.workspace-export {
+  width: min(650px, 96vw);
+}
+.workspace-export__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.workspace-export__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  overflow: auto;
+  padding: 4px 0;
+}
+.workspace-export__fields label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+}
