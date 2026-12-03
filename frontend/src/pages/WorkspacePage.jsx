@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api/client.js";
 import { useAuth } from "../auth/AuthContext.jsx";
 import WorkspaceStageTabs from "../components/workspace/WorkspaceStageTabs.jsx";
@@ -15,6 +15,8 @@ import TenderDetailPanel from "../components/workspace/TenderDetailPanel.jsx";
 export default function WorkspacePage() {
   const { me } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
+  const [customerFilter, setCustomerFilter] = useState("");
   const [activeKey, setActiveKey] = useState({ type: "builtin", id: "all", label: "Все тендеры" });
   const [selectedTenderId, setSelectedTenderId] = useState(null);
   const [savedTenders, setSavedTenders] = useState([]);
@@ -27,8 +29,17 @@ export default function WorkspacePage() {
     const params = new URLSearchParams(location.search);
     const templateId = params.get("template");
     if (templateId) {
+      setCustomerFilter("");
       setActiveKey({ type: "template", id: templateId, label: params.get("label") || "Ключ" });
       setSelectedTenderId(null);
+    } else if (params.get("customer")) {
+      const customer = params.get("customer");
+      setCustomerFilter(customer);
+      setActiveKey({ type: "builtin", id: "customer", label: `Закупки заказчика: ${customer}` });
+      setSelectedTenderId(null);
+    } else if (customerFilter) {
+      setCustomerFilter("");
+      setActiveKey({ type: "builtin", id: "all", label: "Все тендеры" });
     }
   }, [location.search]);
 
@@ -120,6 +131,8 @@ export default function WorkspacePage() {
       <div className="workspace__grid">
         <TenderListColumn
           activeKey={activeKey}
+          customerFilter={customerFilter}
+          onClearCustomerFilter={() => navigate("/", { replace: true })}
           selectedId={selectedTenderId}
           onSelectTender={setSelectedTenderId}
           savedByTenderId={savedByTenderId}

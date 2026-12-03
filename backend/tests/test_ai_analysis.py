@@ -70,6 +70,8 @@ def _valid_report_json(document_id: uuid.UUID) -> str:
     return json.dumps(
         {
             "summary": "Поставка оборудования с монтажом.",
+            "procurement_items": [],
+            "execution_conditions": [],
             "requirements": [
                 {
                     "text": "Товар должен соответствовать ГОСТ",
@@ -255,6 +257,8 @@ async def test_ai_financial_conditions_update_only_source_verified_fields(db_ses
     )
     payload = {
         "summary": "Поставка оборудования.",
+        "procurement_items": [],
+        "execution_conditions": [],
         "requirements": [],
         "risks": [],
         "key_dates": [],
@@ -293,6 +297,8 @@ async def test_ai_financial_conditions_update_only_source_verified_fields(db_ses
         ],
         "national_regime": [],
         "participant_conditions": [],
+        "procurement_items": [],
+        "execution_conditions": [],
     }
     report = await generate_ai_report(
         db_session,
@@ -408,3 +414,39 @@ async def test_ai_report_extracts_sme_involvement_requirement(db_session):
     await db_session.refresh(tender)
     assert report.structured_result["participant_conditions"][0]["type"] == "sme_involvement_required"
     assert tender.sme_participation_mode == "required_involvement"
+
+
+
+@pytest.mark.asyncio
+async def test_ai_report_extracts_procurement_items_and_execution_conditions_with_sources(db_session):
+    tender, document, account = await _make_tender_with_document(
+        db_session,
+        text=(
+            "Поставка насосов модели Н-10 в количестве 2 шт. "
+            "Срок поставки — 30 календарных дней. "
+            "Товар должен быть новым и ранее не использованным."
+        ),
+    )
+    payload = json.loads(_valid_report_json(document.id))
+    payload["procurement_items"] = [{
+        "name": "Насосы модели Н-10",
+        "characteristics": "Новые, ранее не использованные",
+        "quantity": 2,
+        "unit": "шт.",
+        "source_document_id": str(document.id),
+        "quote": "Поставка насосов модели Н-10 в количестве 2 шт.",
+    }]
+    payload["execution_conditions"] = [{
+        "type": "delivery",
+        "text": "Поставка в течение 30 календарных дней",
+        "source_document_id": str(document.id),
+        "quote": "Срок поставки — 30 календарных дней.",
+    }]
+    report = await generate_ai_report(
+        db_session,
+        tender_id=tender.id,
+        account_id=account.id,
+        client=StubAIClient(json.dumps(payload, ensure_ascii=False)),
+    )
+    assert report.structured_result["procurement_items"][0]["quantity"] == 2
+    assert report.structured_result["execution_conditions"][0]["type"] == "delivery"

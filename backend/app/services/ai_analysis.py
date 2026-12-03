@@ -64,6 +64,13 @@ REPORT_SYSTEM_PROMPT = """\
     {"text": "что за дата/срок", "value": "дата или срок как написано в \
 документе", "source_document_id": "<uuid документа>", "page_number": 2, "quote": "цитата"}
   ],
+  "execution_conditions": [
+    {"type": "delivery | location | quality | warranty | acceptance | other",
+     "text": "сроки поставки, место исполнения, качество, гарантия или приёмка",
+     "source_document_id": "<uuid документа>",
+     "page_number": 2,
+     "quote": "дословная цитата"}
+  ],
   "security": [
     {"text": "требование по обеспечению заявки/контракта (сумма, форма)",
      "source_document_id": "<uuid документа>", "page_number": 2, "quote": "цитата"}
@@ -97,7 +104,7 @@ REPORT_SYSTEM_PROMPT = """\
   ]
 }
 
-КРИТИЧЕСКИ ВАЖНО: каждый элемент requirements/risks/key_dates/security/financial_conditions/national_regime/participant_conditions обязан \
+КРИТИЧЕСКИ ВАЖНО: каждый элемент procurement_items/requirements/risks/key_dates/execution_conditions/security/financial_conditions/national_regime/participant_conditions обязан \
 иметь source_document_id, РЕАЛЬНО присутствующий среди переданных тебе [DOC id=...], \
 и quote — дословную (или близкую к дословной) цитату, которую действительно можно \
 найти в тексте этого документа. Если в тексте есть маркеры [PAGE:n], укажи page_number \

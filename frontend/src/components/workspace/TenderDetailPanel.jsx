@@ -805,7 +805,9 @@ function TenderAIAnalysis({ tenderId, documents }) {
   };
 
   const sections = [
-    ["requirements", "Требования"],
+    ["procurement_items", "Предмет закупки и характеристики"],
+    ["requirements", "Требования к участнику"],
+    ["execution_conditions", "Условия исполнения"],
     ["risks", "Риски"],
     ["key_dates", "Сроки и даты"],
     ["security", "Обеспечение"],
@@ -856,7 +858,12 @@ function TenderAIAnalysis({ tenderId, documents }) {
                   const doc = documents.find((row) => row.id === item.source_document_id);
                   return (
                     <article className="ai-analysis__item" key={index}>
-                      <div>{item.text}{item.value ? `: ${item.value}` : ""}</div>
+                      <div>
+                        {item.text || item.name || "Позиция документации"}
+                        {item.value ? `: ${item.value}` : ""}
+                        {item.characteristics ? ` · ${item.characteristics}` : ""}
+                        {item.quantity != null ? ` · Количество: ${item.quantity} ${item.unit || ""}` : ""}
+                      </div>
                       <div className="ai-analysis__citation">
                         {doc ? <a href={doc.file_url} target="_blank" rel="noreferrer">{doc.file_name}</a> : "Документ-источник"}
                         {item.page_number ? <> · стр. {item.page_number}</> : null}

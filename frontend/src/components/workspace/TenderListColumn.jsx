@@ -7,6 +7,8 @@ import { formatMoney, formatDate, formatDateTime, daysLeftLabel } from "../../ut
 // в CSS (workspace__list) как 1.5x левой колонки, см. styles.css.
 export default function TenderListColumn({
   activeKey,
+  customerFilter,
+  onClearCustomerFilter,
   selectedId,
   onSelectTender,
   refreshToken,
@@ -53,6 +55,7 @@ export default function TenderListColumn({
             is_favorite: activeKey.id === "favorites" ? true : undefined,
             q: q || undefined,
             active_only: activeOnly || undefined,
+            customer: customerFilter || undefined,
           });
 
     request
@@ -73,13 +76,18 @@ export default function TenderListColumn({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeKey, q, activeOnly, refreshToken]);
+  }, [activeKey, q, activeOnly, customerFilter, refreshToken]);
 
   return (
     <div className="workspace-list">
       <div className="workspace-list__header">
         <h2>{activeKey?.label || "Тендеры"}</h2>
         <span className="workspace-list__total">{data.total} найдено</span>
+        {customerFilter && (
+          <button type="button" className="workspace-list__clear-filter" onClick={onClearCustomerFilter}>
+            Сбросить заказчика
+          </button>
+        )}
       </div>
       <div className="workspace-list__tools">
         <span>{selectedIds.length ? `Выбрано: ${selectedIds.length}` : "Выберите закупки для действий"}</span>

@@ -2391,3 +2391,33 @@ body {
 .analytics-customer-header h2 {
   margin: 0;
 }
+
+
+.customer-analytics__open-list,
+.workspace-list__clear-filter {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 9px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+.customer-analytics__open-list { margin-top: 10px; }
+.customer-analytics__open-list:hover,
+.workspace-list__clear-filter:hover { border-color: var(--accent); }
+.customer-analytics__history {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 11px;
+}
+.customer-analytics__history > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border);
+}
+.customer-analytics__history > div span:last-child { color: var(--muted); }
+.workspace-list__clear-filter { margin-left: auto; }
