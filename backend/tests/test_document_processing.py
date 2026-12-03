@@ -21,7 +21,7 @@ from httpx import ASGITransport, AsyncClient
 from app.config import get_settings
 from app.database import get_db
 from app.main import app
-from app.models import Tender, TenderDocument, TenderLaw
+from app.models import ChangeKind, Tender, TenderChange, TenderDocument, TenderLaw
 from app.services.document_processing import process_document, process_pending_documents
 
 
@@ -94,6 +94,16 @@ async def test_process_document_downloads_and_extracts_text(db_session, local_fi
     assert document.extracted_text is not None
     assert "Ноутбук" in document.extracted_text
     assert "89990" in document.extracted_text
+    changes = (
+        await db_session.execute(
+            select(TenderChange).where(
+                TenderChange.tender_id == tender.id,
+                TenderChange.field_name == "document_indexed",
+            )
+        )
+    ).scalars().all()
+    assert len(changes) == 1
+    assert changes[0].kind == ChangeKind.FIELD_UPDATED
 
 
 @pytest.mark.asyncio
@@ -139,6 +149,15 @@ async def test_process_pending_documents_processes_only_unindexed(db_session, lo
     assert processed == 1
     assert pending_doc.is_indexed is True
     assert "Ноутбук" in pending_doc.extracted_text
+    changes = (
+        await db_session.execute(
+            select(TenderChange).where(
+                TenderChange.tender_id == tender.id,
+                TenderChange.field_name == "document_indexed",
+            )
+        )
+    ).scalars().all()
+    assert len(changes) == 1
     # уже обработанный документ process_pending_documents не должен был трогать повторно
     assert already_done_doc.extracted_text == "уже обработан раньше"
     # Предыдущие версии сохраняются, но не гоняются повторно через OCR и не

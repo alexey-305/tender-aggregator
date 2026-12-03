@@ -92,6 +92,18 @@ async def process_document(session: AsyncSession, document: TenderDocument) -> b
         document.content_sha256 = content_hash
         document.extracted_text = text
         document.is_indexed = True
+        # Первичная индексация может сделать ранее загруженную закупку
+        # совпадающей с поисковым профилем только по содержимому вложения.
+        # Фиксируем событие, чтобы следующий цикл мониторинга повторно
+        # проверил активные профили и отправил уведомление о новом совпадении.
+        from app.models import ChangeKind, TenderChange
+        session.add(TenderChange(
+            tender_id=document.tender_id,
+            kind=ChangeKind.FIELD_UPDATED,
+            field_name="document_indexed",
+            old_value="текст не обработан",
+            new_value=f"текст извлечён и индексирован: {document.file_name}",
+        ))
     return True
 
 
