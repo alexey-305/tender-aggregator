@@ -407,3 +407,29 @@ async def test_security_percentage_filters_exclude_unknown_values(db_session):
     assert str(low_bid.id) not in bid_ids
     assert str(unknown_bid.id) not in bid_ids
     assert str(high_contract.id) in contract_ids
+
+
+@pytest.mark.asyncio
+async def test_requirements_advantages_and_delivery_address_filters(db_session):
+    matching = await _make_tender(
+        db_session,
+        registry_number="TEST-KEYS-DETAIL-FILTER-01",
+        participant_requirements="Опыт поставки медицинского оборудования не менее трёх лет",
+        advantages="Преимущество организациям инвалидов",
+        delivery_address="г. Саратов, ул. Московская, 1",
+    )
+    other = await _make_tender(
+        db_session,
+        registry_number="TEST-KEYS-DETAIL-FILTER-02",
+        participant_requirements="Без дополнительных требований",
+        advantages="Нет",
+        delivery_address="г. Самара",
+    )
+    await db_session.commit()
+
+    requirements_ids = await _run(db_session, {"participant_requirements_contains": "медицинского"})
+    advantages_ids = await _run(db_session, {"advantages_contains": "инвалидов"})
+    address_ids = await _run(db_session, {"delivery_address_contains": "Саратов"})
+    assert str(matching.id) in requirements_ids and str(other.id) not in requirements_ids
+    assert str(matching.id) in advantages_ids and str(other.id) not in advantages_ids
+    assert str(matching.id) in address_ids and str(other.id) not in address_ids

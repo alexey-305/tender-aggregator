@@ -54,6 +54,9 @@ const EMPTY_FORM = {
   bid_security_percent_min: "",
   contract_security_percent_min: "",
   payment_terms_contains: "",
+  participant_requirements_contains: "",
+  advantages_contains: "",
+  delivery_address_contains: "",
   security_form_contains: "",
   national_regime: [],
 };
@@ -94,6 +97,9 @@ function buildFilters(form) {
   if (form.bid_security_percent_min !== "") filters.bid_security_percent_min = Number(form.bid_security_percent_min);
   if (form.contract_security_percent_min !== "") filters.contract_security_percent_min = Number(form.contract_security_percent_min);
   if (form.payment_terms_contains.trim()) filters.payment_terms_contains = form.payment_terms_contains.trim();
+  if (form.participant_requirements_contains.trim()) filters.participant_requirements_contains = form.participant_requirements_contains.trim();
+  if (form.advantages_contains.trim()) filters.advantages_contains = form.advantages_contains.trim();
+  if (form.delivery_address_contains.trim()) filters.delivery_address_contains = form.delivery_address_contains.trim();
   if (form.security_form_contains.trim()) filters.security_form_contains = form.security_form_contains.trim();
   if (form.submission_deadline_from) filters.submission_deadline_from = form.submission_deadline_from;
   if (form.submission_deadline_to) filters.submission_deadline_to = form.submission_deadline_to;
@@ -130,6 +136,9 @@ function describeFilters(filters) {
   if (filters.bid_security_percent_min != null) parts.push(`обеспечение заявки от ${filters.bid_security_percent_min}%`);
   if (filters.contract_security_percent_min != null) parts.push(`обеспечение контракта от ${filters.contract_security_percent_min}%`);
   if (filters.payment_terms_contains) parts.push(`оплата: ${filters.payment_terms_contains}`);
+  if (filters.participant_requirements_contains) parts.push(`требования: ${filters.participant_requirements_contains}`);
+  if (filters.advantages_contains) parts.push(`преимущества: ${filters.advantages_contains}`);
+  if (filters.delivery_address_contains) parts.push(`место поставки: ${filters.delivery_address_contains}`);
   if (filters.security_form_contains) parts.push(`форма обеспечения: ${filters.security_form_contains}`);
   if (filters.national_regime?.length) parts.push(`национальный режим: ${filters.national_regime.join(", ")}`);
   if (filters.submission_deadline_days != null) parts.push(`срок подачи: ${filters.submission_deadline_days} дн.`);
@@ -234,6 +243,9 @@ export default function SearchTemplatesPage() {
       bid_security_percent_min: filters.bid_security_percent_min ?? "",
       contract_security_percent_min: filters.contract_security_percent_min ?? "",
       payment_terms_contains: filters.payment_terms_contains || "",
+      participant_requirements_contains: filters.participant_requirements_contains || "",
+      advantages_contains: filters.advantages_contains || "",
+      delivery_address_contains: filters.delivery_address_contains || "",
       security_form_contains: filters.security_form_contains || "",
       national_regime: filters.national_regime || [],
       status: filters.status || "",
@@ -383,6 +395,9 @@ export default function SearchTemplatesPage() {
         <input type="number" min="0" max="100" step="0.1" placeholder="Обеспечение заявки от (%)" value={form.bid_security_percent_min} onChange={set("bid_security_percent_min")} />
         <input type="number" min="0" max="100" step="0.1" placeholder="Обеспечение контракта от (%)" value={form.contract_security_percent_min} onChange={set("contract_security_percent_min")} />
         <input type="text" placeholder="Условия оплаты содержат…" value={form.payment_terms_contains} onChange={set("payment_terms_contains")} />
+        <input type="text" placeholder="Требования к участникам содержат…" value={form.participant_requirements_contains} onChange={set("participant_requirements_contains")} />
+        <input type="text" placeholder="Преимущества содержат…" value={form.advantages_contains} onChange={set("advantages_contains")} />
+        <input type="text" placeholder="Место поставки содержит…" value={form.delivery_address_contains} onChange={set("delivery_address_contains")} />
         <input type="text" placeholder="Форма обеспечения содержит…" value={form.security_form_contains} onChange={set("security_form_contains")} />
         <label className="saved-key-form__field">
           <span>Аванс от (%)</span>

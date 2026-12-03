@@ -237,6 +237,15 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
     payment_terms_contains = filters.get("payment_terms_contains")
     if payment_terms_contains:
         stmt = stmt.where(Tender.payment_terms.ilike(f"%{payment_terms_contains}%"))
+    participant_requirements_contains = filters.get("participant_requirements_contains")
+    if participant_requirements_contains:
+        stmt = stmt.where(Tender.participant_requirements.ilike(f"%{participant_requirements_contains}%"))
+    advantages_contains = filters.get("advantages_contains")
+    if advantages_contains:
+        stmt = stmt.where(Tender.advantages.ilike(f"%{advantages_contains}%"))
+    delivery_address_contains = filters.get("delivery_address_contains")
+    if delivery_address_contains:
+        stmt = stmt.where(Tender.delivery_address.ilike(f"%{delivery_address_contains}%"))
     security_form_contains = filters.get("security_form_contains")
     if security_form_contains:
         stmt = stmt.where(or_(
