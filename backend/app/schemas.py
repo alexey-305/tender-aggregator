@@ -164,6 +164,10 @@ class TenderDocumentOut(BaseModel):
     document_type: str | None = None
     uploaded_at: datetime
     is_indexed: bool
+    version_number: int = 1
+    previous_version_id: uuid.UUID | None = None
+    is_current: bool = True
+    content_sha256: str | None = None
 
 
 class TenderLotOut(BaseModel):

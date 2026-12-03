@@ -117,7 +117,15 @@ async def test_process_pending_documents_processes_only_unindexed(db_session, lo
         is_indexed=True,
         extracted_text="уже обработан раньше",
     )
-    db_session.add_all([pending_doc, already_done_doc])
+    superseded_doc = TenderDocument(
+        tender_id=tender.id,
+        file_name="superseded.xlsx",
+        file_url="http://example.invalid/superseded.xlsx",
+        is_indexed=False,
+        is_current=False,
+        version_number=1,
+    )
+    db_session.add_all([pending_doc, already_done_doc, superseded_doc])
     await db_session.flush()
 
     # process_pending_documents теперь ещё и пытается переиндексировать
@@ -133,6 +141,9 @@ async def test_process_pending_documents_processes_only_unindexed(db_session, lo
     assert "Ноутбук" in pending_doc.extracted_text
     # уже обработанный документ process_pending_documents не должен был трогать повторно
     assert already_done_doc.extracted_text == "уже обработан раньше"
+    # Предыдущие версии сохраняются, но не гоняются повторно через OCR и не
+    # участвуют в актуальном поисковом индексе.
+    assert superseded_doc.is_indexed is False
 
 
 @pytest.mark.asyncio
@@ -174,5 +185,7 @@ async def test_documents_endpoint_returns_truncated_preview(db_session):
     assert len(body) == 1
     assert body[0]["file_name"] == "tz.docx"
     assert body[0]["is_indexed"] is True
+    assert body[0]["version_number"] == 1
+    assert body[0]["is_current"] is True
     assert len(body[0]["extracted_text_preview"]) == 501  # 500 символов + "…"
     assert body[0]["extracted_text_preview"].endswith("…")

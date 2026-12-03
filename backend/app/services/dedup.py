@@ -330,49 +330,54 @@ async def upsert_tender_from_card(
 
 
 async def _sync_documents(session: AsyncSession, *, tender_id: uuid.UUID, documents: list[dict]) -> list[str]:
-    """
-    Создаёт TenderDocument по каждому вложению из card.documents (сейчас
-    реально заполняет только коннектор ЕИС — attachmentsInfo из извещения,
-    см. app/connectors/eis.py:_parse_attachments). Идемпотентно по
-    (tender_id, file_url): при повторном заборе того же извещения (новая
-    версия в ЕИС) не плодит дубликаты документов с тем же URL.
+    """Сохраняет новые вложения и связывает повторные публикации в цепочки версий."""
+    existing_docs = (
+        await session.execute(
+            select(TenderDocument).where(TenderDocument.tender_id == tender_id)
+        )
+    ).scalars().all()
+    existing_urls = {row.file_url for row in existing_docs}
+    latest_by_name: dict[str, TenderDocument] = {}
+    for row in existing_docs:
+        key = (row.file_name or "").strip().casefold()
+        current = latest_by_name.get(key)
+        if current is None or row.version_number > current.version_number:
+            latest_by_name[key] = row
 
-    extracted_text/is_indexed намеренно не заполняются здесь — это задача
-    OCR-пайплайна (app/services/document_text.py + Celery-задача
-    process_document_task), которому для реальной работы нужно скачать файл
-    по url; сам факт существования документа и его метаданные (имя, тип,
-    размер) полезны уже сейчас, до скачивания.
-    """
-    existing_urls = {
-        row[0]
-        for row in (
-            await session.execute(
-                select(TenderDocument.file_url).where(TenderDocument.tender_id == tender_id)
-            )
-        ).all()
-    }
     added_names: list[str] = []
     for doc in documents:
-        if doc["url"] in existing_urls:
+        url = doc.get("url")
+        file_name = doc.get("file_name") or "Документ без названия"
+        if not url or url in existing_urls:
             continue
-        session.add(
-            TenderDocument(
-                tender_id=tender_id,
-                file_name=doc["file_name"],
-                file_url=doc["url"],
-                document_type=doc.get("doc_kind_name"),
-            )
+
+        key = file_name.strip().casefold()
+        previous = latest_by_name.get(key)
+        version_number = (previous.version_number + 1) if previous else 1
+        if previous is not None:
+            previous.is_current = False
+
+        new_document = TenderDocument(
+            tender_id=tender_id,
+            file_name=file_name,
+            file_url=url,
+            document_type=doc.get("doc_kind_name"),
+            version_number=version_number,
+            previous_version_id=previous.id if previous else None,
+            is_current=True,
         )
+        session.add(new_document)
         session.add(TenderChange(
             tender_id=tender_id,
             kind=ChangeKind.DOCUMENT_ADDED,
-            field_name="document",
-            new_value=doc["file_name"],
+            field_name="document_version" if previous else "document",
+            old_value=f"v{previous.version_number}" if previous else None,
+            new_value=f"v{version_number}: {file_name}",
         ))
-        existing_urls.add(doc["url"])
-        added_names.append(doc["file_name"])
+        existing_urls.add(url)
+        latest_by_name[key] = new_document
+        added_names.append(file_name)
     return added_names
-
 
 async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[dict]) -> list[str]:
     """

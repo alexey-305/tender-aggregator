@@ -182,6 +182,12 @@ class TenderDocument(UUIDPrimaryKeyMixin, Base):
     file_url: Mapped[str] = mapped_column(Text)
     document_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
     uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    version_number: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    previous_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tender_documents.id", ondelete="SET NULL"), nullable=True
+    )
+    is_current: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     # Заполняется на этапе 7 (документы и OCR) — пока документ только хранится.
     extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)

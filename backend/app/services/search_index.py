@@ -115,6 +115,7 @@ async def build_documents_text(session: Any, tender_id: Any) -> str | None:
             select(TenderDocument.extracted_text).where(
                 TenderDocument.tender_id == tender_id,
                 TenderDocument.is_indexed.is_(True),
+                TenderDocument.is_current.is_(True),
                 TenderDocument.extracted_text.is_not(None),
             )
         )

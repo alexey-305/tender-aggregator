@@ -646,6 +646,7 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
               nmck: "НМЦК",
               submission_end_date: "Срок подачи заявок",
               document: "Добавлен документ",
+              document_version: "Обновлена версия документа",
               lot_added: "Добавлена позиция",
               protocol: "Обновлён протокол",
               final_price: "Итоговая цена",
@@ -665,10 +666,13 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
         <SectionTitle>Документы ({documents.length})</SectionTitle>
         <ul className="detail-documents">
           {documents.map((doc) => (
-            <li key={doc.id}>
+            <li key={doc.id} className={doc.is_current === false ? "detail-document--old" : ""}>
               <a href={doc.file_url} target="_blank" rel="noreferrer">
                 {doc.file_name}
               </a>
+              <span className="detail-document__version">
+                v{doc.version_number || 1}{doc.is_current === false ? " · предыдущая версия" : " · актуальная"}
+              </span>
             </li>
           ))}
         </ul>

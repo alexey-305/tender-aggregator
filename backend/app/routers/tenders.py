@@ -430,7 +430,9 @@ async def list_tender_documents(tender_id: uuid.UUID, db: AsyncSession = Depends
         raise HTTPException(status_code=404, detail="Тендер не найден")
 
     documents = (
-        (await db.execute(select(TenderDocument).where(TenderDocument.tender_id == tender_id)))
+        (await db.execute(select(TenderDocument)
+            .where(TenderDocument.tender_id == tender_id)
+            .order_by(TenderDocument.file_name, TenderDocument.version_number.desc())))
         .scalars()
         .all()
     )
@@ -447,6 +449,10 @@ async def list_tender_documents(tender_id: uuid.UUID, db: AsyncSession = Depends
                 else doc.extracted_text
             ),
             uploaded_at=doc.uploaded_at,
+            version_number=doc.version_number,
+            previous_version_id=doc.previous_version_id,
+            is_current=doc.is_current,
+            content_sha256=doc.content_sha256,
         )
         for doc in documents
     ]

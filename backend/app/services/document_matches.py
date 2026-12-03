@@ -68,6 +68,7 @@ async def build_document_matches(
             select(TenderDocument).where(
                 TenderDocument.tender_id.in_(tender_ids),
                 TenderDocument.is_indexed.is_(True),
+                TenderDocument.is_current.is_(True),
                 TenderDocument.extracted_text.is_not(None),
             )
         )
