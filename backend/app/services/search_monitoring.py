@@ -278,6 +278,16 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
             Tender.payment_after_delivery_days.is_not(None),
             Tender.payment_after_delivery_days <= int(payment_days_max),
         )
+    for filter_name, column in (
+        ("experience_required", Tender.experience_required),
+        ("license_required", Tender.license_required),
+        ("additional_participant_requirements", Tender.additional_participant_requirements),
+    ):
+        if filters.get(filter_name) is True:
+            # A positive filter accepts only source-verified True; False and
+            # NULL (unknown) are not silently treated as a match.
+            stmt = stmt.where(column.is_(True))
+
     participant_requirements_contains = filters.get("participant_requirements_contains")
     if participant_requirements_contains:
         stmt = stmt.where(Tender.participant_requirements.ilike(f"%{participant_requirements_contains}%"))

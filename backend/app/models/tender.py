@@ -108,6 +108,11 @@ class Tender(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     ktru: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     participant_requirements: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # These flags are nullable: True is source-verified presence, False is
+    # source-verified absence, None means the source/document has not resolved it.
+    experience_required: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    license_required: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    additional_participant_requirements: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     advantages: Mapped[str | None] = mapped_column(Text, nullable=True)
     bid_security_amount: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
     contract_security_amount: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)

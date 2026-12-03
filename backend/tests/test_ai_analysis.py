@@ -91,6 +91,7 @@ def _valid_report_json(document_id: uuid.UUID) -> str:
             "security": [],
             "financial_conditions": [],
             "national_regime": [],
+            "participant_requirements": [],
             "participant_conditions": [],
         },
         ensure_ascii=False,
@@ -296,9 +297,8 @@ async def test_ai_financial_conditions_update_only_source_verified_fields(db_ses
             },
         ],
         "national_regime": [],
+        "participant_requirements": [],
         "participant_conditions": [],
-        "procurement_items": [],
-        "execution_conditions": [],
     }
     report = await generate_ai_report(
         db_session,
@@ -323,6 +323,8 @@ async def test_ai_report_rejects_quote_not_present_in_source_document(db_session
     tender, document, account = await _make_tender_with_document(db_session)
     payload = {
         "summary": "Поставка.",
+        "procurement_items": [],
+        "execution_conditions": [],
         "requirements": [{
             "text": "Ложное требование",
             "source_document_id": str(document.id),
@@ -333,6 +335,7 @@ async def test_ai_report_rejects_quote_not_present_in_source_document(db_session
         "security": [],
         "financial_conditions": [],
         "national_regime": [],
+        "participant_requirements": [],
         "participant_conditions": [],
     }
     with pytest.raises(AIAnalysisError, match="Цитата"):
@@ -450,3 +453,41 @@ async def test_ai_report_extracts_procurement_items_and_execution_conditions_wit
     )
     assert report.structured_result["procurement_items"][0]["quantity"] == 2
     assert report.structured_result["execution_conditions"][0]["type"] == "delivery"
+
+
+
+@pytest.mark.asyncio
+async def test_ai_extracts_experience_and_license_requirements_as_source_verified_flags(db_session):
+    tender, document, account = await _make_tender_with_document(
+        db_session,
+        text=(
+            "Участник должен иметь опыт исполнения аналогичных договоров не менее трёх лет. "
+            "Требуется действующая лицензия на соответствующий вид деятельности."
+        ),
+    )
+    payload = json.loads(_valid_report_json(document.id))
+    payload["participant_requirements"] = [
+        {
+            "type": "experience",
+            "text": "Подтверждённый опыт аналогичных договоров не менее трёх лет",
+            "source_document_id": str(document.id),
+            "quote": "Участник должен иметь опыт исполнения аналогичных договоров не менее трёх лет.",
+        },
+        {
+            "type": "license",
+            "text": "Требуется действующая лицензия",
+            "source_document_id": str(document.id),
+            "quote": "Требуется действующая лицензия на соответствующий вид деятельности.",
+        },
+    ]
+    report = await generate_ai_report(
+        db_session,
+        tender_id=tender.id,
+        account_id=account.id,
+        client=StubAIClient(json.dumps(payload, ensure_ascii=False)),
+    )
+    await db_session.refresh(tender)
+    assert len(report.structured_result["participant_requirements"]) == 2
+    assert tender.experience_required is True
+    assert tender.license_required is True
+    assert tender.additional_participant_requirements is None

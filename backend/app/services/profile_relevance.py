@@ -157,6 +157,9 @@ def build_profile_relevance(tenders: Iterable, filters: dict, document_matches: 
             )
 
         for key, field, label in (
+            ("experience_required", "experience_required", "Требуется подтверждённый опыт"),
+            ("license_required", "license_required", "Требуется лицензия/допуск"),
+            ("additional_participant_requirements", "additional_participant_requirements", "Есть дополнительные требования к участнику"),
             ("payment_terms_contains", "payment_terms", "Условия оплаты"),
             ("participant_requirements_contains", "participant_requirements", "Требования к участникам"),
             ("delivery_address_contains", "delivery_address", "Место поставки"),
@@ -183,6 +186,9 @@ def build_profile_relevance(tenders: Iterable, filters: dict, document_matches: 
             ("participant_requirements", "Требования к участникам"),
             ("delivery_address", "Место поставки"),
             ("national_regime", "Национальный режим"),
+            ("experience_required", "Требование к опыту"),
+            ("license_required", "Требование к лицензии/допуску"),
+            ("additional_participant_requirements", "Дополнительные требования к участнику"),
             ("sme_participation_mode", "Условия участия СМП"),
             ("procurement_direction", "Направление закупки"),
         ):

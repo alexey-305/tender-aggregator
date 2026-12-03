@@ -227,12 +227,12 @@ def _parse_report_json(raw_text: str, known_documents: dict[uuid.UUID, str]) -> 
     if not isinstance(data, dict):
         raise AIAnalysisError(f"Ожидался JSON-объект, получено: {type(data).__name__}")
 
-    required_keys = {"summary", "requirements", "risks", "key_dates", "security", "financial_conditions", "national_regime", "participant_conditions"}
+    required_keys = {"summary", "procurement_items", "requirements", "risks", "key_dates", "execution_conditions", "security", "financial_conditions", "national_regime", "participant_requirements", "participant_conditions"}
     missing = required_keys - data.keys()
     if missing:
         raise AIAnalysisError(f"В ответе модели отсутствуют обязательные поля: {sorted(missing)}")
 
-    for category in ("requirements", "risks", "key_dates", "security", "financial_conditions", "national_regime", "participant_conditions"):
+    for category in ("procurement_items", "requirements", "risks", "key_dates", "execution_conditions", "security", "financial_conditions", "national_regime", "participant_requirements", "participant_conditions"):
         items = data[category]
         if not isinstance(items, list):
             raise AIAnalysisError(f"Поле '{category}' должно быть списком, получено: {type(items).__name__}")
@@ -272,6 +272,27 @@ def _parse_report_json(raw_text: str, known_documents: dict[uuid.UUID, str]) -> 
                 )
             item["page_number"] = expected_page
 
+            if category == "procurement_items":
+                if not isinstance(item.get("name"), str) or not item["name"].strip():
+                    raise AIAnalysisError("Каждая позиция закупки должна содержать name")
+                quantity = item.get("quantity")
+                if quantity is not None:
+                    try:
+                        quantity_value = float(quantity)
+                    except (TypeError, ValueError) as exc:
+                        raise AIAnalysisError("quantity в procurement_items должно быть числом или null") from exc
+                    if quantity_value < 0:
+                        raise AIAnalysisError("quantity в procurement_items не может быть отрицательным")
+                for key in ("characteristics", "unit"):
+                    if item.get(key) is not None and not isinstance(item.get(key), str):
+                        raise AIAnalysisError(f"{key} в procurement_items должен быть строкой или null")
+
+            if category == "execution_conditions":
+                if item.get("type") not in {"delivery", "location", "quality", "warranty", "acceptance", "other"}:
+                    raise AIAnalysisError(f"Неизвестный тип execution_conditions: {item.get('type')!r}")
+                if not isinstance(item.get("text"), str) or not item["text"].strip():
+                    raise AIAnalysisError("Каждое условие исполнения должно содержать text")
+
             if category == "national_regime":
                 if item.get("type") not in {"prohibition", "restriction", "preference", "exception", "none"}:
                     raise AIAnalysisError(f"Неизвестный тип national_regime: {item.get('type')!r}")
@@ -284,7 +305,7 @@ def _parse_report_json(raw_text: str, known_documents: dict[uuid.UUID, str]) -> 
 
 
             if category == "financial_conditions":
-                allowed_types = {"advance", "bid_security", "contract_security", "independent_guarantee", "payment_terms"}
+                allowed_types = {"advance", "bid_security", "contract_security", "warranty_security", "independent_guarantee", "payment_terms"}
                 if item.get("type") not in allowed_types:
                     raise AIAnalysisError(f"Неизвестный тип financial_conditions: {item.get('type')!r}")
                 if item.get("required") is not None and not isinstance(item.get("required"), bool):

@@ -66,6 +66,9 @@ const EMPTY_FORM = {
   payment_after_delivery_days_min: "",
   payment_after_delivery_days_max: "",
   participant_requirements_contains: "",
+  experience_required: "any",
+  license_required: "any",
+  additional_participant_requirements: "any",
   advantages_contains: "",
   delivery_address_contains: "",
   security_form_contains: "",
@@ -113,6 +116,9 @@ function buildFilters(form) {
   if (form.payment_after_delivery_days_min !== "") filters.payment_after_delivery_days_min = Number(form.payment_after_delivery_days_min);
   if (form.payment_after_delivery_days_max !== "") filters.payment_after_delivery_days_max = Number(form.payment_after_delivery_days_max);
   if (form.participant_requirements_contains.trim()) filters.participant_requirements_contains = form.participant_requirements_contains.trim();
+  if (form.experience_required === "yes") filters.experience_required = true;
+  if (form.license_required === "yes") filters.license_required = true;
+  if (form.additional_participant_requirements === "yes") filters.additional_participant_requirements = true;
   if (form.advantages_contains.trim()) filters.advantages_contains = form.advantages_contains.trim();
   if (form.delivery_address_contains.trim()) filters.delivery_address_contains = form.delivery_address_contains.trim();
   if (form.security_form_contains.trim()) filters.security_form_contains = form.security_form_contains.trim();
@@ -158,6 +164,9 @@ function describeFilters(filters) {
   if (filters.payment_after_delivery_days_min != null) parts.push(`оплата после поставки от ${filters.payment_after_delivery_days_min} дн.`);
   if (filters.payment_after_delivery_days_max != null) parts.push(`оплата после поставки до ${filters.payment_after_delivery_days_max} дн.`);
   if (filters.participant_requirements_contains) parts.push(`требования: ${filters.participant_requirements_contains}`);
+  if (filters.experience_required) parts.push("требуется опыт");
+  if (filters.license_required) parts.push("требуется лицензия/допуск");
+  if (filters.additional_participant_requirements) parts.push("дополнительные требования к участнику");
   if (filters.advantages_contains) parts.push(`преимущества: ${filters.advantages_contains}`);
   if (filters.delivery_address_contains) parts.push(`место поставки: ${filters.delivery_address_contains}`);
   if (filters.security_form_contains) parts.push(`форма обеспечения: ${filters.security_form_contains}`);
@@ -298,6 +307,9 @@ export default function SearchTemplatesPage() {
       payment_after_delivery_days_min: filters.payment_after_delivery_days_min ?? "",
       payment_after_delivery_days_max: filters.payment_after_delivery_days_max ?? "",
       participant_requirements_contains: filters.participant_requirements_contains || "",
+      experience_required: filters.experience_required === true ? "yes" : "any",
+      license_required: filters.license_required === true ? "yes" : "any",
+      additional_participant_requirements: filters.additional_participant_requirements === true ? "yes" : "any",
       advantages_contains: filters.advantages_contains || "",
       delivery_address_contains: filters.delivery_address_contains || "",
       security_form_contains: filters.security_form_contains || "",
@@ -544,6 +556,22 @@ export default function SearchTemplatesPage() {
         </div>
         <input type="text" placeholder="Условия оплаты содержат…" value={form.payment_terms_contains} onChange={set("payment_terms_contains")} />
         <input type="text" placeholder="Требования к участникам содержат…" value={form.participant_requirements_contains} onChange={set("participant_requirements_contains")} />
+        <div className="saved-key-form__field">
+          <span>Специальные требования к участнику</span>
+          <select value={form.experience_required} onChange={set("experience_required")}>
+            <option value="any">Опыт исполнения аналогичных договоров — не учитывать</option>
+            <option value="yes">Требуется подтверждённый опыт</option>
+          </select>
+          <select value={form.license_required} onChange={set("license_required")}>
+            <option value="any">Лицензии / допуски СРО — не учитывать</option>
+            <option value="yes">Требуются лицензии или допуски</option>
+          </select>
+          <select value={form.additional_participant_requirements} onChange={set("additional_participant_requirements")}>
+            <option value="any">Дополнительные требования — не учитывать</option>
+            <option value="yes">Есть дополнительные требования</option>
+          </select>
+          <small>Учитываются только требования, подтверждённые в структурированных данных или AI-анализе. Неопределённые сведения не считаются совпадением.</small>
+        </div>
         <input type="text" placeholder="Преимущества содержат…" value={form.advantages_contains} onChange={set("advantages_contains")} />
         <input type="text" placeholder="Место поставки содержит…" value={form.delivery_address_contains} onChange={set("delivery_address_contains")} />
         <input type="text" placeholder="Форма обеспечения содержит…" value={form.security_form_contains} onChange={set("security_form_contains")} />

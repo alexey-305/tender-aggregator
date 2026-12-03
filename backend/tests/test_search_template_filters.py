@@ -557,3 +557,35 @@ async def test_procurement_direction_filter(db_session):
     assert str(equipment.id) in ids
     assert str(construction.id) not in ids
     assert str(unknown.id) not in ids
+
+
+
+@pytest.mark.asyncio
+async def test_participant_experience_license_and_additional_requirement_filters(db_session):
+    from app.models import Tender
+
+    experience = await _make_tender(
+        db_session, registry_number="TEST-KEYS-REQ-EXPERIENCE",
+        experience_required=True,
+    )
+    license_required = await _make_tender(
+        db_session, registry_number="TEST-KEYS-REQ-LICENSE",
+        license_required=True,
+    )
+    additional = await _make_tender(
+        db_session, registry_number="TEST-KEYS-REQ-ADDITIONAL",
+        additional_participant_requirements=True,
+    )
+    unknown = await _make_tender(
+        db_session, registry_number="TEST-KEYS-REQ-UNKNOWN",
+        experience_required=None, license_required=None,
+        additional_participant_requirements=None,
+    )
+    await db_session.commit()
+
+    experience_ids = await _run(db_session, {"experience_required": True})
+    license_ids = await _run(db_session, {"license_required": True})
+    additional_ids = await _run(db_session, {"additional_participant_requirements": True})
+    assert str(experience.id) in experience_ids and str(unknown.id) not in experience_ids
+    assert str(license_required.id) in license_ids and str(unknown.id) not in license_ids
+    assert str(additional.id) in additional_ids and str(unknown.id) not in additional_ids

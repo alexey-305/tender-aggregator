@@ -253,6 +253,9 @@ class TenderOut(TenderBase):
     delivery_address: str | None = None
     delivery_region: str | None = None
     participant_requirements: str | None = None
+    experience_required: bool | None = None
+    license_required: bool | None = None
+    additional_participant_requirements: bool | None = None
     advantages: str | None = None
     bid_security_amount: float | None = None
     contract_security_amount: float | None = None

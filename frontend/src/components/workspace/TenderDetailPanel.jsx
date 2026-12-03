@@ -807,6 +807,7 @@ function TenderAIAnalysis({ tenderId, documents }) {
   const sections = [
     ["procurement_items", "Предмет закупки и характеристики"],
     ["requirements", "Требования к участнику"],
+    ["participant_requirements", "Опыт, лицензии и дополнительные требования"],
     ["execution_conditions", "Условия исполнения"],
     ["risks", "Риски"],
     ["key_dates", "Сроки и даты"],
