@@ -153,6 +153,7 @@ export default function SearchTemplatesPage() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState(null);
   const [editingId, setEditingId] = useState(null);
+  const [dictionaries, setDictionaries] = useState({ regions: [], okpd2: [] });
 
   const load = () => {
     api
@@ -169,6 +170,17 @@ export default function SearchTemplatesPage() {
   };
 
   useEffect(load, []);
+  useEffect(() => {
+    api.getSearchDictionaries().then(setDictionaries).catch(() => {});
+  }, []);
+
+  const addLine = (key, value) => {
+    setForm((prev) => {
+      const current = prev[key].split("\n").map((item) => item.trim()).filter(Boolean);
+      if (current.includes(value)) return prev;
+      return { ...prev, [key]: [...current, value].join("\n") };
+    });
+  };
 
   const set = (key) => (e) => {
     const value = e.target.type === "checkbox" ? e.target.checked : e.target.value;
@@ -328,7 +340,16 @@ export default function SearchTemplatesPage() {
             </label>
           ))}
         </div>
-        <textarea placeholder={"Регионы заказчика — по одному на строку"} value={form.regions} onChange={set("regions")} rows={2} />
+        <div className="saved-key-form__field">
+          <span>Регионы заказчика — по одному на строку</span>
+          <textarea placeholder="Введите или выберите регион из подсказок" value={form.regions} onChange={set("regions")} rows={2} />
+          <small>Подсказки берутся из регионов уже загруженных закупок.</small>
+          <div className="saved-key-form__suggestions">
+            {dictionaries.regions.slice(0, 20).map((region) => (
+              <button type="button" key={region} onClick={() => addLine("regions", region)}>{region}</button>
+            ))}
+          </div>
+        </div>
         <select value={form.status} onChange={set("status")}>
           {STATUSES.map((s) => (
             <option key={s.value} value={s.value}>
@@ -338,7 +359,16 @@ export default function SearchTemplatesPage() {
         </select>
         <input type="number" placeholder="НМЦК от" value={form.min_nmck} onChange={set("min_nmck")} />
         <input type="number" placeholder="НМЦК до" value={form.max_nmck} onChange={set("max_nmck")} />
-        <textarea placeholder={"Коды ОКПД2 — по одному на строку; допускается код группы"} value={form.okpd2_codes} onChange={set("okpd2_codes")} rows={2} />
+        <div className="saved-key-form__field">
+          <span>ОКПД2 — код или префикс группы</span>
+          <textarea placeholder="Коды по одному на строку" value={form.okpd2_codes} onChange={set("okpd2_codes")} rows={2} />
+          <small>Справочные подсказки из позиций загруженных закупок; доступен и ручной ввод.</small>
+          <div className="saved-key-form__suggestions">
+            {dictionaries.okpd2.slice(0, 24).map((item) => (
+              <button type="button" key={item.code} title={item.example || item.code} onClick={() => addLine("okpd2_codes", item.code)}>{item.code}</button>
+            ))}
+          </div>
+        </div>
         <textarea placeholder={"ИНН заказчиков — по одному на строку"} value={form.customer_inns} onChange={set("customer_inns")} rows={2} />
         <textarea placeholder={"Регионы поставки — по одному на строку"} value={form.delivery_regions} onChange={set("delivery_regions")} rows={2} />
         <div className="saved-key-form__field">

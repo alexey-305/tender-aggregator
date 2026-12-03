@@ -121,6 +121,7 @@ export const api = {
 
   // --- сохранённые поисковые шаблоны (мониторинг) ---
   listSearchTemplates: () => request("/search-templates"),
+  getSearchDictionaries: () => request("/search-metadata/dictionaries"),
   createSearchTemplate: (payload) =>
     request("/search-templates", { method: "POST", body: JSON.stringify(payload) }),
   updateSearchTemplate: (id, payload) =>

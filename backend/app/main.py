@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import ai, analytics, auth, nmck, notifications, saved_tenders, search_templates, sources, tenders
+from app.routers import ai, analytics, auth, nmck, notifications, saved_tenders, search_metadata, search_templates, sources, tenders
 
 app = FastAPI(title="Tender Aggregator API", version="0.1.0")
 
@@ -17,6 +17,7 @@ app.include_router(auth.router)
 app.include_router(tenders.router)
 app.include_router(saved_tenders.router)
 app.include_router(search_templates.router)
+app.include_router(search_metadata.router)
 app.include_router(sources.router)
 app.include_router(nmck.router)
 app.include_router(ai.router)
