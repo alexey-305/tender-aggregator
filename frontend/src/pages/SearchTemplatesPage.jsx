@@ -34,6 +34,9 @@ const EMPTY_FORM = {
   procedure_type: "",
   customer: "",
   active_only: false,
+  include_terms: "",
+  exclude_terms: "",
+  match_mode: "any",
 };
 
 // Реальный баг (2026-12-03, правки пользователя "больше полей для фильтра в
@@ -50,7 +53,12 @@ const EMPTY_FORM = {
 // ни в GET /api/tenders, ни в apply_search_template_filters.
 function buildFilters(form) {
   const filters = {};
+  const includeTerms = form.include_terms.split("\n").map((x) => x.trim()).filter(Boolean);
+  const excludeTerms = form.exclude_terms.split("\n").map((x) => x.trim()).filter(Boolean);
   if (form.q.trim()) filters.q = form.q.trim();
+  if (includeTerms.length) filters.include_terms = includeTerms;
+  if (excludeTerms.length) filters.exclude_terms = excludeTerms;
+  if (form.match_mode) filters.match_mode = form.match_mode;
   if (form.law) filters.law = form.law;
   if (form.region.trim()) filters.region = form.region.trim();
   if (form.status) filters.status = form.status;
@@ -85,6 +93,7 @@ export default function SearchTemplatesPage() {
   const [usingMock, setUsingMock] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState(null);
+  const [editingId, setEditingId] = useState(null);
 
   const load = () => {
     api
@@ -110,10 +119,11 @@ export default function SearchTemplatesPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
-    if (!form.q.trim()) return;
+    const firstTerm = form.q.trim() || form.include_terms.split("\n").map((x) => x.trim()).find(Boolean);
+    if (!firstTerm) return;
 
     const filters = buildFilters(form);
-    const payload = { name: form.q.trim(), filters };
+    const payload = { name: firstTerm, filters };
 
     if (usingMock) {
       setTemplates((prev) => [
@@ -130,7 +140,12 @@ export default function SearchTemplatesPage() {
       ]);
     } else {
       try {
-        await api.createSearchTemplate(payload);
+        if (editingId) {
+          await api.updateSearchTemplate(editingId, payload);
+        } else {
+          await api.createSearchTemplate(payload);
+        }
+        setEditingId(null);
         load();
       } catch (err) {
         setError(err instanceof ApiError ? err.message : "Не удалось сохранить шаблон");
@@ -138,6 +153,29 @@ export default function SearchTemplatesPage() {
       }
     }
     setForm(EMPTY_FORM);
+    setEditingId(null);
+  };
+
+  const handleEdit = (template) => {
+    const filters = template.filters || {};
+    setEditingId(template.id);
+    setForm({
+      ...EMPTY_FORM,
+      q: filters.q || filters.phrase || "",
+      include_terms: (filters.include_terms || filters.keywords || []).join("\n"),
+      exclude_terms: (filters.exclude_terms || filters.excluded_terms || []).join("\n"),
+      match_mode: filters.match_mode || "any",
+      law: filters.law || "",
+      region: filters.region || "",
+      status: filters.status || "",
+      min_nmck: filters.min_nmck ?? "",
+      max_nmck: filters.max_nmck ?? "",
+      okpd2: filters.okpd2 || "",
+      procedure_type: filters.procedure_type || "",
+      customer: filters.customer || "",
+      active_only: Boolean(filters.active_only),
+    });
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const handleDelete = async (id) => {
@@ -166,10 +204,27 @@ export default function SearchTemplatesPage() {
       <form className="saved-key-form saved-key-form--grid" onSubmit={handleSubmit}>
         <input
           type="text"
-          placeholder="Ключевая фраза, например «капитальный ремонт кровли»"
+          placeholder="Основная фраза (совместимость со старыми ключами)"
           value={form.q}
           onChange={set("q")}
         />
+        <textarea
+          placeholder={"Ключевые слова и фразы — по одному на строку\nнапример: насос\nнасосное оборудование\nмодель ABC-100"}
+          value={form.include_terms}
+          onChange={set("include_terms")}
+          rows={3}
+        />
+        <textarea
+          placeholder={"Исключающие слова — по одному на строку\nнапример: аренда\nб/у"}
+          value={form.exclude_terms}
+          onChange={set("exclude_terms")}
+          rows={2}
+        />
+        <select value={form.match_mode} onChange={set("match_mode")}>
+          <option value="any">Совпадает любое ключевое слово</option>
+          <option value="all">Совпадают все ключевые слова</option>
+          <option value="phrase">Точная фраза</option>
+        </select>
         <select value={form.law} onChange={set("law")}>
           <option value="">Любой закон</option>
           <option value="44-ФЗ">44-ФЗ</option>
@@ -208,7 +263,8 @@ export default function SearchTemplatesPage() {
           <input type="checkbox" checked={form.active_only} onChange={set("active_only")} />
           Только активные
         </label>
-        <button type="submit">Добавить ключ</button>
+        <button type="submit">{editingId ? "Сохранить изменения" : "Добавить ключ"}</button>
+        {editingId && <button type="button" onClick={() => { setEditingId(null); setForm(EMPTY_FORM); }}>Отменить редактирование</button>}
       </form>
 
       {error && <div className="page__hint">{error}</div>}
@@ -224,9 +280,25 @@ export default function SearchTemplatesPage() {
                 {t.is_monitoring_active ? "мониторинг активен" : "приостановлен"}
               </div>
             </div>
-            <button className="saved-key-card__delete" onClick={() => handleDelete(t.id)} type="button">
-              Удалить
-            </button>
+            <div className="saved-key-card__actions">
+              {!usingMock && (
+                <button type="button" onClick={() => handleEdit(t)}>Изменить</button>
+              )}
+              {!usingMock && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await api.updateSearchTemplate(t.id, { is_monitoring_active: !t.is_monitoring_active });
+                    load();
+                  }}
+                >
+                  {t.is_monitoring_active ? "Приостановить" : "Возобновить"}
+                </button>
+              )}
+              <button className="saved-key-card__delete" onClick={() => handleDelete(t.id)} type="button">
+                Удалить
+              </button>
+            </div>
           </div>
         ))}
         {!templates.length && <div className="empty-state">Пока нет сохранённых ключей.</div>}

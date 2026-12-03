@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from sqlalchemy import Select, or_, select
+from sqlalchemy import Select, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -181,12 +181,19 @@ async def find_template_tenders(session: AsyncSession, filters: dict) -> list[Te
                 ))
     except IndexUnavailableError:
         # Fallback по тексту карточки. В этом режиме OCR-вложения не ищутся.
-        for term in terms:
-            stmt = stmt.where(or_(
+        term_clauses = [
+            or_(
                 Tender.title.ilike("%" + term + "%"),
                 Tender.subject.ilike("%" + term + "%"),
                 Tender.description.ilike("%" + term + "%"),
-            ))
+            )
+            for term in terms
+        ]
+        if term_clauses:
+            if filters.get("match_mode", "any") == "any":
+                stmt = stmt.where(or_(*term_clauses))
+            else:
+                stmt = stmt.where(and_(*term_clauses))
         for term in excluded:
             stmt = stmt.where(~or_(
                 Tender.title.ilike("%" + str(term) + "%"),

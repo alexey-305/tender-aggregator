@@ -90,7 +90,7 @@ async def run_search_template(
         page_items = [by_id[tender_id] for tender_id in ids if tender_id in by_id]
 
     return TenderListResponse(
-        items=page_items, total=total, page=page, page_size=page_size, search_engine="opensearch"
+        items=page_items, total=total, page=page, page_size=page_size, search_engine="profile"
     )
 
 
