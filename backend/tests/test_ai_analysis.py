@@ -431,6 +431,7 @@ async def test_ai_report_extracts_procurement_items_and_execution_conditions_wit
         ),
     )
     payload = json.loads(_valid_report_json(document.id))
+    payload["requirements"] = []
     payload["procurement_items"] = [{
         "name": "Насосы модели Н-10",
         "characteristics": "Новые, ранее не использованные",
@@ -466,6 +467,7 @@ async def test_ai_extracts_experience_and_license_requirements_as_source_verifie
         ),
     )
     payload = json.loads(_valid_report_json(document.id))
+    payload["requirements"] = []
     payload["participant_requirements"] = [
         {
             "type": "experience",

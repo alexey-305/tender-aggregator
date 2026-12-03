@@ -349,8 +349,7 @@ def test_parse_223_notification_xml_extracts_platform_and_href():
     )
     assert card.data["href_etp"] == card.data["href"]
     assert card.data["href_eis"] == (
-        "https://lk.zakupki.gov.ru/223/purchase/private/purchase/notice-info/"
-        "details.html?noticeInfoId=20569460"
+        "https://223.rts-tender.ru/supplier/auction/Trade/View.aspx?Id=4125569"
     )
 
 
@@ -418,7 +417,7 @@ def test_extract_tender_defaults_maps_to_real_tender_columns():
     """
     extract_tender_defaults должен отдать словарь буквальных имён колонок
     модели Tender (как ждёт dedup.upsert_tender_from_card) — в т.ч. law
-    (FZ_223, не FZ_44) и source_url, собранный из ns2:urlEIS (href).
+    (FZ_223, не FZ_44) и source_url, собранный из ns2:urlVSRZ — прямой ссылки на ЭТП.
     """
     card = _parse_223_notification_xml(_SAMPLE_NOTICE_223_XML.encode("utf-8"))
     connector = Eis223Connector()
@@ -445,8 +444,7 @@ def test_extract_tender_defaults_maps_to_real_tender_columns():
     assert defaults["platform_name"] == "РТС-тендер"
     assert defaults["platform_url"] == "www.rts-tender.ru"
     assert defaults["source_url"] == (
-        "https://lk.zakupki.gov.ru/223/purchase/private/purchase/notice-info/"
-        "details.html?noticeInfoId=20569460"
+        "https://223.rts-tender.ru/supplier/auction/Trade/View.aspx?Id=4125569"
     )
     # "href" — внутреннее имя поля в card.data, у самой модели Tender такой
     # колонки нет — defaults не должны его протащить как есть.
