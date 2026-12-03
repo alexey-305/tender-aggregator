@@ -325,6 +325,12 @@ class SearchTemplateCreate(SearchTemplateBase):
     pass
 
 
+class SearchTemplateUpdate(BaseModel):
+    name: str | None = None
+    filters: dict | None = None
+    is_monitoring_active: bool | None = None
+
+
 class SearchTemplateOut(SearchTemplateBase):
     model_config = ConfigDict(from_attributes=True)
 

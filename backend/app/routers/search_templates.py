@@ -15,8 +15,8 @@ from sqlalchemy.orm import selectinload
 from app.database import get_db
 from app.deps import get_current_account_id
 from app.models import SearchTemplate, Tender
-from app.schemas import SearchTemplateCreate, SearchTemplateOut, TenderListResponse
-from app.services.search_monitoring import apply_search_template_filters
+from app.schemas import SearchTemplateCreate, SearchTemplateOut, SearchTemplateUpdate, TenderListResponse
+from app.services.search_monitoring import find_template_tenders
 
 router = APIRouter(prefix="/api/search-templates", tags=["search-templates"])
 
@@ -69,21 +69,49 @@ async def run_search_template(
     if template is None:
         raise HTTPException(status_code=404, detail="Шаблон не найден")
 
-    stmt = select(Tender).options(
-        selectinload(Tender.customer),
-        selectinload(Tender.platform),
-        selectinload(Tender.lots),
-        selectinload(Tender.winner_organization),
+    matches = await find_template_tenders(db, template.filters or {})
+    total = len(matches)
+    matches.sort(key=lambda t: (t.submission_end_date is None, t.submission_end_date))
+    page_items = matches[(page - 1) * page_size : page * page_size]
+    ids = [t.id for t in page_items]
+    if ids:
+        stmt = (
+            select(Tender)
+            .where(Tender.id.in_(ids))
+            .options(
+                selectinload(Tender.customer),
+                selectinload(Tender.platform),
+                selectinload(Tender.lots),
+                selectinload(Tender.winner_organization),
+            )
+        )
+        loaded = (await db.execute(stmt)).scalars().all()
+        by_id = {t.id: t for t in loaded}
+        page_items = [by_id[tender_id] for tender_id in ids if tender_id in by_id]
+
+    return TenderListResponse(
+        items=page_items, total=total, page=page, page_size=page_size, search_engine="opensearch"
     )
-    stmt = apply_search_template_filters(stmt, template.filters or {})
-    count_stmt = apply_search_template_filters(select(func.count()).select_from(Tender), template.filters or {})
 
-    total = (await db.execute(count_stmt)).scalar_one()
-    stmt = stmt.order_by(Tender.submission_end_date.asc().nulls_last())
-    stmt = stmt.offset((page - 1) * page_size).limit(page_size)
-    items = (await db.execute(stmt)).scalars().all()
 
-    return TenderListResponse(items=items, total=total, page=page, page_size=page_size, search_engine="postgres")
+@router.patch("/{template_id}", response_model=SearchTemplateOut)
+async def update_search_template(
+    template_id: uuid.UUID,
+    payload: SearchTemplateUpdate,
+    db: AsyncSession = Depends(get_db),
+    account_id: uuid.UUID = Depends(get_current_account_id),
+):
+    result = await db.execute(
+        select(SearchTemplate).where(SearchTemplate.id == template_id, SearchTemplate.account_id == account_id)
+    )
+    template = result.scalar_one_or_none()
+    if template is None:
+        raise HTTPException(status_code=404, detail="Шаблон не найден")
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(template, field, value)
+    await db.commit()
+    await db.refresh(template)
+    return template
 
 
 @router.delete("/{template_id}", status_code=204)

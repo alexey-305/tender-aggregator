@@ -94,6 +94,8 @@ export const api = {
   listSearchTemplates: () => request("/search-templates"),
   createSearchTemplate: (payload) =>
     request("/search-templates", { method: "POST", body: JSON.stringify(payload) }),
+  updateSearchTemplate: (id, payload) =>
+    request(`/search-templates/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   deleteSearchTemplate: (id) => request(`/search-templates/${id}`, { method: "DELETE" }),
   // Прогон сохранённого шаблона — совпадающие закупки (средняя колонка
   // рабочего пространства, см. WorkspacePage.jsx).

@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -38,6 +38,8 @@ from app.models import (
 # шквала личных уведомлений, если за период накопилось очень много совпадений
 # (например, после долгого простоя мониторинга). Сам SearchTemplate.last_found_count
 # при этом отражает честное полное количество совпадений, а не урезанное.
+from app.services.search_index import IndexUnavailableError, search_template_ids
+
 MAX_NOTIFICATIONS_PER_RUN = 50
 
 # Та же "закрытая" семантика, что и в app/routers/tenders.py (active_only) —
@@ -78,21 +80,19 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
     версию формы) заработали сразу же, без необходимости пересоздавать
     каждый ключ руками.
     """
-    q = filters.get("q") or filters.get("phrase")
-    if q:
-        stmt = stmt.where(Tender.subject.ilike(f"%{q}%"))
-
-    law = filters.get("law")
-    if law:
-        stmt = stmt.where(Tender.law == TenderLaw(law))
+    # Полнотекстовые условия обрабатываются в find_template_tenders()
+    # через OpenSearch, чтобы включать OCR-текст приложенных документов.
+    laws = filters.get("laws") or ([filters["law"]] if filters.get("law") else [])
+    if laws:
+        stmt = stmt.where(Tender.law.in_([TenderLaw(x) for x in laws]))
 
     status = filters.get("status")
     if status:
         stmt = stmt.where(Tender.status == TenderStatus(status))
 
-    region = filters.get("region")
-    if region:
-        stmt = stmt.where(Tender.region == region)
+    regions = filters.get("regions") or ([filters["region"]] if filters.get("region") else [])
+    if regions:
+        stmt = stmt.where(Tender.region.in_(regions))
 
     min_nmck = filters.get("min_nmck")
     if min_nmck is not None:
@@ -113,9 +113,23 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
     if okpd2:
         stmt = stmt.where(Tender.okpd2.ilike(f"{okpd2}%"))
 
-    procedure_type = filters.get("procedure_type")
-    if procedure_type:
-        stmt = stmt.where(Tender.procedure_type == ProcedureType(procedure_type))
+    procedure_types = filters.get("procedure_types") or ([filters["procedure_type"]] if filters.get("procedure_type") else [])
+    if procedure_types:
+        stmt = stmt.where(Tender.procedure_type.in_([ProcedureType(x) for x in procedure_types]))
+
+    statuses = filters.get("statuses") or ([filters["status"]] if filters.get("status") else [])
+    if statuses:
+        stmt = stmt.where(Tender.status.in_([TenderStatus(x) for x in statuses]))
+
+    deadline_days = filters.get("submission_deadline_days")
+    if deadline_days is not None:
+        from datetime import timedelta
+        now = datetime.now(timezone.utc)
+        stmt = stmt.where(
+            Tender.submission_end_date.is_not(None),
+            Tender.submission_end_date >= now,
+            Tender.submission_end_date <= now + timedelta(days=int(deadline_days)),
+        )
 
     customer = filters.get("customer")
     if customer:
@@ -136,19 +150,62 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
     return stmt
 
 
+
+
+async def find_template_tenders(session: AsyncSession, filters: dict) -> list[Tender]:
+    """Единый исполнитель поискового профиля для выдачи и фонового мониторинга."""
+    stmt = apply_search_template_filters(select(Tender), filters or {})
+    terms = filters.get("include_terms") or filters.get("keywords") or []
+    if isinstance(terms, str):
+        terms = [terms]
+    q = filters.get("q") or filters.get("phrase")
+    if q:
+        terms = [q, *terms]
+    terms = [str(x).strip() for x in terms if str(x).strip()]
+    excluded = filters.get("exclude_terms") or filters.get("excluded_terms") or []
+    if isinstance(excluded, str):
+        excluded = [excluded]
+
+    try:
+        if terms:
+            ids = await search_template_ids(filters or {})
+            if not ids:
+                return []
+            stmt = stmt.where(Tender.id.in_(ids))
+        if excluded and not terms:
+            for term in excluded:
+                stmt = stmt.where(~or_(
+                    Tender.title.ilike("%" + str(term) + "%"),
+                    Tender.subject.ilike("%" + str(term) + "%"),
+                    Tender.description.ilike("%" + str(term) + "%"),
+                ))
+    except IndexUnavailableError:
+        # Fallback по тексту карточки. В этом режиме OCR-вложения не ищутся.
+        for term in terms:
+            stmt = stmt.where(or_(
+                Tender.title.ilike("%" + term + "%"),
+                Tender.subject.ilike("%" + term + "%"),
+                Tender.description.ilike("%" + term + "%"),
+            ))
+        for term in excluded:
+            stmt = stmt.where(~or_(
+                Tender.title.ilike("%" + str(term) + "%"),
+                Tender.subject.ilike("%" + str(term) + "%"),
+                Tender.description.ilike("%" + str(term) + "%"),
+            ))
+    return list((await session.execute(stmt)).scalars().unique().all())
+
+
 async def run_template_monitoring(session: AsyncSession, template: SearchTemplate) -> MonitoringRunResult:
     run_at = datetime.now(timezone.utc)
 
-    base_stmt = select(Tender)
-    base_stmt = apply_search_template_filters(base_stmt, template.filters or {})
-
-    total_matches = len((await session.execute(base_stmt)).scalars().all())
+    matched_tenders = await find_template_tenders(session, template.filters or {})
+    total_matches = len(matched_tenders)
 
     new_matches: list[Tender] = []
     notifications_created = 0
     if template.last_run_at is not None:
-        new_stmt = base_stmt.where(Tender.created_at > template.last_run_at)
-        new_matches = (await session.execute(new_stmt)).scalars().all()
+        new_matches = [tender for tender in matched_tenders if tender.created_at > template.last_run_at]
 
         if new_matches:
             members = (

@@ -39,9 +39,9 @@ celery_app.conf.update(
             "task": "app.tasks.sync_all_task",
             "schedule": crontab(minute="*/15"),
         },
-        "run-search-template-monitoring-hourly": {
+        "run-search-template-monitoring-every-15-minutes": {
             "task": "app.tasks.run_search_template_monitoring_task",
-            "schedule": crontab(minute=0),
+            "schedule": crontab(minute="*/15"),
         },
         "process-pending-documents-every-10-minutes": {
             "task": "app.tasks.process_pending_documents_task",

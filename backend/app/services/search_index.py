@@ -278,3 +278,60 @@ async def search_tenders(
         "ids": [hit["_id"] for hit in hits["hits"]],
         "document_snippets": document_snippets,
     }
+
+
+async def search_template_ids(filters: dict[str, Any], *, limit: int = 10000) -> list[str]:
+    """Return matching tender IDs using the shared full-text index, including OCR text."""
+    raw_terms = filters.get("include_terms") or filters.get("keywords") or []
+    if isinstance(raw_terms, str):
+        raw_terms = [raw_terms]
+    legacy_q = filters.get("q") or filters.get("phrase")
+    terms = [str(x).strip() for x in raw_terms if str(x).strip()]
+    if legacy_q and str(legacy_q).strip():
+        terms.insert(0, str(legacy_q).strip())
+    terms = list(dict.fromkeys(terms))
+    if not terms:
+        return []
+
+    mode = filters.get("match_mode", "any")
+    fields = ["title^3", "subject^2", "customer_name", "documents_text"]
+    must = []
+    should = []
+    for term in terms:
+        if mode == "phrase":
+            clause = {"multi_match": {"query": term, "type": "phrase", "fields": fields}}
+        else:
+            clause = {"multi_match": {"query": term, "fields": fields, "operator": "and" if mode == "all" else "or", "fuzziness": "AUTO"}}
+        (must if mode in ("all", "phrase") else should).append(clause)
+
+    must_not = []
+    excluded = filters.get("exclude_terms") or filters.get("excluded_terms") or []
+    if isinstance(excluded, str):
+        excluded = [excluded]
+    for term in excluded:
+        value = str(term).strip()
+        if value:
+            must_not.append({"multi_match": {"query": value, "type": "phrase", "fields": fields}})
+
+    boolean = {"must": must or ([{"bool": {"should": should, "minimum_should_match": 1}}] if should else [{"match_all": {}}])}
+    if must_not:
+        boolean["must_not"] = must_not
+    for field, key in (("law", "laws"), ("region", "regions"), ("status", "statuses"), ("procedure_type", "procedure_types")):
+        values = filters.get(key)
+        if values:
+            if isinstance(values, str):
+                values = [values]
+            boolean.setdefault("filter", []).append({"terms": {field: values}})
+    if filters.get("min_nmck") is not None:
+        boolean.setdefault("filter", []).append({"range": {"nmck": {"gte": filters["min_nmck"]}}})
+    if filters.get("max_nmck") is not None:
+        boolean.setdefault("filter", []).append({"range": {"nmck": {"lte": filters["max_nmck"]}}})
+
+    client = _client()
+    try:
+        response = await client.search(index=INDEX_NAME, body={"query": {"bool": boolean}, "size": limit, "_source": False})
+        return [hit["_id"] for hit in response["hits"]["hits"]]
+    except _TRANSPORT_ERRORS as exc:
+        raise IndexUnavailableError(f"OpenSearch недоступен: {exc}") from exc
+    finally:
+        await client.close()
