@@ -80,8 +80,17 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
     версию формы) заработали сразу же, без необходимости пересоздавать
     каждый ключ руками.
     """
-    # Полнотекстовые условия обрабатываются в find_template_tenders()
-    # через OpenSearch, чтобы включать OCR-текст приложенных документов.
+    # Прямые вызовы этой функции сохраняют legacy SQL-поведение q/phrase.
+    # find_template_tenders удаляет эти ключи перед вызовом, поскольку
+    # полнотекстовый поиск должен находить совпадения и только в документах.
+    q = filters.get("q") or filters.get("phrase")
+    if q:
+        stmt = stmt.where(or_(
+            Tender.title.ilike("%" + str(q) + "%"),
+            Tender.subject.ilike("%" + str(q) + "%"),
+            Tender.description.ilike("%" + str(q) + "%"),
+        ))
+
     laws = filters.get("laws") or ([filters["law"]] if filters.get("law") else [])
     if laws:
         stmt = stmt.where(Tender.law.in_([TenderLaw(x) for x in laws]))
@@ -154,7 +163,10 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
 
 async def find_template_tenders(session: AsyncSession, filters: dict) -> list[Tender]:
     """Единый исполнитель поискового профиля для выдачи и фонового мониторинга."""
-    stmt = apply_search_template_filters(select(Tender), filters or {})
+    structured_filters = dict(filters or {})
+    for text_key in ("q", "phrase", "include_terms", "keywords", "exclude_terms", "excluded_terms", "match_mode"):
+        structured_filters.pop(text_key, None)
+    stmt = apply_search_template_filters(select(Tender), structured_filters)
     terms = filters.get("include_terms") or filters.get("keywords") or []
     if isinstance(terms, str):
         terms = [terms]
