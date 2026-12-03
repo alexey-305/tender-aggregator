@@ -540,7 +540,7 @@ class Eis223Connector(BaseConnector):
         publish_dt = _parse_dt(data.get("publish_date_raw"))
         submission_end_date, submission_end_date_has_time = _parse_date_with_time_flag(data.get("submission_end_date_raw"))
         submission_start_date = _parse_dt(data.get("submission_start_date_raw"))
-        procedure_date = _parse_dt(data.get("procedure_date_raw"))
+        procedure_date, procedure_date_has_time = _parse_date_with_time_flag(data.get("procedure_date_raw"))
 
         procedure_type = (
             ProcedureType(data.get("procedure_type")) if data.get("procedure_type") else ProcedureType.OTHER
@@ -560,11 +560,10 @@ class Eis223Connector(BaseConnector):
             "submission_end_date": submission_end_date,
             "submission_end_date_has_time": submission_end_date_has_time,
             "procedure_date": procedure_date,
-            # submissionCloseDateTime/summingupDateTime приходят готовым
-            # полным datetime (реальное время, не только дата) — в отличие от
-            # 44-ФЗ has_time=True ставится напрямую, без эвристик (см.
-            # докстринг модуля, п.4).
-            "procedure_date_has_time": procedure_date is not None,
+            # Время показываем только если XML действительно содержит
+            # компонент времени. Некоторые извещения 223-ФЗ отдают xs:date,
+            # поэтому нельзя считать любой непустой результат datetime-временем.
+            "procedure_date_has_time": procedure_date_has_time,
             "region": data.get("region"),
             "delivery_address": data.get("delivery_address"),
             "delivery_region": data.get("delivery_region"),
