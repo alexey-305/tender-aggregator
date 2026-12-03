@@ -27,12 +27,17 @@ def _tender(*, submission_end_date=None) -> Tender:
     )
 
 
-@pytest.mark.parametrize("terminal_status", [WorkboardStatus.WON, WorkboardStatus.LOST, WorkboardStatus.DECLINED])
-def test_terminal_statuses_are_always_contract_stage(terminal_status):
-    # Даже если дедлайн ещё не наступил — пользователь сам закрыл заявочный этап.
+def test_won_moves_to_contract_stage():
+    future = datetime.now(timezone.utc) + timedelta(days=5)
+    saved = SavedTender(status=WorkboardStatus.WON, tender=_tender(submission_end_date=future))
+    assert compute_stage(saved) == "contract"
+
+
+@pytest.mark.parametrize("terminal_status", [WorkboardStatus.LOST, WorkboardStatus.DECLINED])
+def test_lost_and_declined_stay_off_the_three_process_stage_tabs(terminal_status):
     future = datetime.now(timezone.utc) + timedelta(days=5)
     saved = SavedTender(status=terminal_status, tender=_tender(submission_end_date=future))
-    assert compute_stage(saved) == "contract"
+    assert compute_stage(saved) is None
 
 
 def test_no_deadline_and_non_terminal_status_is_applications_stage():

@@ -372,7 +372,7 @@ class SavedTenderOut(BaseModel):
     # Вычисляется app.services.workboard.compute_stage — не читается напрямую
     # из ORM-объекта (from_attributes здесь намеренно не используется), см.
     # роутер app/routers/saved_tenders.py.
-    stage: Literal["applications", "auction", "contract"]
+    stage: Literal["applications", "auction", "contract"] | None
 
 
 class NotificationOut(BaseModel):

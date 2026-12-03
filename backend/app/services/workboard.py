@@ -19,8 +19,11 @@ frontend/src/constants/workboard.js), Tender.status — статус самой 
 «Подача заявок» ... Сейчас все такие закупки ошибочно попадают в «Аукцион»."
 
 Правило теперь:
-- WON/LOST/DECLINED всегда "contract" — пользователь сам решил, что заявочный
-  этап для этой закупки закрыт, независимо от дедлайна подачи.
+- WON переводит закупку в "contract" — это прямо соответствует правилу
+  пользователя о переходе в "Подписание контракта" после победы.
+- LOST/DECLINED не относятся ни к подаче заявок, ни к аукциону, ни к
+  подписанию контракта; они остаются в рабочей доске, но не включаются в
+  три агрегированные этапные плашки.
 - ANALYSIS/APPROVAL/PREPARING_BID (а также устаревшие NEW/REVIEW — см.
   frontend/src/constants/workboard.js) — всегда "applications", даже если
   дедлайн уже прошёл. Это осознанный ручной статус пользователя ("ещё
@@ -38,14 +41,14 @@ from __future__ import annotations
 
 from app.models import SavedTender, WorkboardStatus
 
-TERMINAL_STATUSES = frozenset({WorkboardStatus.WON, WorkboardStatus.LOST, WorkboardStatus.DECLINED})
-
-Stage = str  # "applications" | "auction" | "contract"
+Stage = str | None  # "applications" | "auction" | "contract" | None
 
 
 def compute_stage(saved: SavedTender) -> Stage:
-    if saved.status in TERMINAL_STATUSES:
+    if saved.status == WorkboardStatus.WON:
         return "contract"
+    if saved.status in {WorkboardStatus.LOST, WorkboardStatus.DECLINED}:
+        return None
     if saved.status == WorkboardStatus.SUBMITTED:
         return "auction"
     return "applications"
