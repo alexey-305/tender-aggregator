@@ -22,7 +22,7 @@ def test_profile_relevance_explains_title_and_document_matches():
 
 
 def test_profile_relevance_for_structured_only_profile_is_full_match():
-    tender = SimpleNamespace(id="tender-2", title="Тест", subject="Тест", description=None)
+    tender = SimpleNamespace(id="tender-2", title="Тест", subject="Тест", description=None, law="44-ФЗ")
     result = build_profile_relevance([tender], {"laws": ["44-ФЗ"]}, {})
     assert result["tender-2"]["score"] == 100
     assert result["tender-2"]["basis"] == "structured_filters"
