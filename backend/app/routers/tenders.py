@@ -59,8 +59,6 @@ EXPORT_COLUMNS = {
     "bid_security_form": ("Форма обеспечения заявки", lambda t: t.bid_security_form),
     "contract_security_form": ("Форма обеспечения контракта", lambda t: t.contract_security_form),
     "advance_percent": ("Аванс, %", lambda t: float(t.advance_percent) if t.advance_percent is not None else None),
-    "bid_security_percent": ("Обеспечение заявки, %", lambda t: float(t.bid_security_percent) if t.bid_security_percent is not None else None),
-    "contract_security_percent": ("Обеспечение контракта, %", lambda t: float(t.contract_security_percent) if t.contract_security_percent is not None else None),
     "sme_only": ("Только для СМП", lambda t: "Да" if t.sme_only is True else "Нет" if t.sme_only is False else "Неизвестно"),
     "national_regime": ("Национальный режим", lambda t: ", ".join(t.national_regime or [])),
     "okpd2": ("ОКПД2", lambda t: t.okpd2),
