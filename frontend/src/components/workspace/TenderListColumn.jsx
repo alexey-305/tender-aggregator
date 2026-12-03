@@ -209,7 +209,7 @@ const COMPARE_FIELDS = [
   ["Регион поставки", (t) => t.delivery_region],
   ["НМЦК", (t) => t.nmck == null ? null : formatMoney(t.nmck, t.currency)],
   ["Способ закупки", (t) => t.procedure_type],
-  ["Окончание подачи заявок", (t) => t.submission_end_date ? new Date(t.submission_end_date).toLocaleString("ru-RU") : null],
+  ["Окончание подачи заявок", (t) => t.submission_end_date ? (t.submission_end_date_has_time ? new Date(t.submission_end_date).toLocaleString("ru-RU") : new Date(t.submission_end_date).toLocaleDateString("ru-RU")) : null],
   ["Обеспечение заявки", (t) => t.bid_security_required == null ? "Неизвестно" : t.bid_security_required ? "Есть" : "Нет"],
   ["Сумма обеспечения заявки", (t) => t.bid_security_amount == null ? null : formatMoney(t.bid_security_amount, t.currency)],
   ["Обеспечение заявки, %", (t) => t.bid_security_percent == null ? null : `${t.bid_security_percent}%`],
