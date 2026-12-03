@@ -75,3 +75,59 @@ async def test_analytics_is_scoped_to_current_account(db_session):
         assert payload["competitors"][0]["name"] == "Competitor A"
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_customer_analytics_reports_activity_reduction_and_winners(db_session):
+    account = Account(name="Customer analytics account")
+    customer = Organization(inn="6459000999", name="Customer analytics", full_name="Customer analytics LLC")
+    winner = Organization(inn="6459000888", name="Winner LLC")
+    db_session.add_all([account, customer, winner])
+    await db_session.flush()
+    tender = Tender(
+        registry_number="TEST-CUSTOMER-ANALYTICS-01",
+        title="Поставка насосов",
+        subject="Поставка насосов",
+        law=TenderLaw.FZ_44,
+        customer_id=customer.id,
+        nmck=1000000,
+        final_price=850000,
+        status=TenderStatus.COMPLETED,
+    )
+    failed = Tender(
+        registry_number="TEST-CUSTOMER-ANALYTICS-02",
+        title="Поставка двигателей",
+        subject="Поставка двигателей",
+        law=TenderLaw.FZ_44,
+        customer_id=customer.id,
+        nmck=500000,
+        status=TenderStatus.FAILED,
+    )
+    db_session.add_all([tender, failed])
+    await db_session.flush()
+    db_session.add(TenderParticipant(
+        tender_id=tender.id,
+        organization_id=winner.id,
+        bid_price=850000,
+        result=ParticipantResult.WON,
+    ))
+    await db_session.commit()
+
+    async def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_account_id] = lambda: account.id
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get("/api/analytics/customers/" + str(customer.id))
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["summary"]["tenders_count"] == 2
+        assert payload["summary"]["failed_count"] == 1
+        assert payload["summary"]["average_reduction_percent"] == pytest.approx(15.0)
+        assert payload["top_winners"][0]["name"] == "Winner LLC"
+        assert payload["top_winners"][0]["wins"] == 1
+    finally:
+        app.dependency_overrides.clear()

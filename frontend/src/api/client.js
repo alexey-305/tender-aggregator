@@ -140,6 +140,7 @@ export const api = {
   syncSource: (code) => request(`/sources/${code}/sync`, { method: "POST" }),
 
   getAnalytics: () => request("/analytics/overview"),
+  getCustomerAnalytics: (id) => request(`/analytics/customers/${id}`),
   listNotifications: (unreadOnly = false) => request(`/notifications${unreadOnly ? "?unread_only=true" : ""}`),
   getUnreadNotificationCount: () => request("/notifications/unread-count"),
   markNotificationRead: (id) => request(`/notifications/${id}/read`, { method: "PATCH" }),

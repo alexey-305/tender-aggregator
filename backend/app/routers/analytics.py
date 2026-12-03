@@ -16,6 +16,7 @@ from app.models import (
     SavedTender,
     Tender,
     TenderParticipant,
+    TenderStatus,
     WorkboardStatus,
 )
 
@@ -137,4 +138,95 @@ async def analytics_overview(
             for name, inn, participations, wins, losses, average_bid, currency in competitor_rows.all()
         ],
         "scope": "Только закупки, добавленные в «Мои тендеры» текущего аккаунта",
+    }
+
+
+@router.get("/customers/{customer_id}")
+async def customer_analytics(
+    customer_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    _account_id: uuid.UUID = Depends(get_current_account_id),
+):
+    """Публичная аналитика закупочной активности конкретного заказчика."""
+    customer = await db.get(Organization, customer_id)
+    if customer is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Заказчик не найден")
+
+    totals = await db.execute(
+        select(
+            Tender.currency,
+            func.count(Tender.id),
+            func.coalesce(func.sum(Tender.nmck), 0),
+        )
+        .where(Tender.customer_id == customer_id)
+        .group_by(Tender.currency)
+    )
+    currency_rows = totals.all()
+    tenders_count = sum(int(row[1] or 0) for row in currency_rows)
+
+    reduction = case(
+        (
+            (Tender.nmck.is_not(None)) & (Tender.nmck > 0) & (Tender.final_price.is_not(None)),
+            ((Tender.nmck - Tender.final_price) / Tender.nmck) * 100,
+        ),
+        else_=None,
+    )
+    average_reduction = await db.scalar(
+        select(func.avg(reduction)).where(Tender.customer_id == customer_id)
+    )
+    failed_count = await db.scalar(
+        select(func.count(Tender.id)).where(
+            Tender.customer_id == customer_id,
+            Tender.status == TenderStatus.FAILED,
+        )
+    )
+
+    winners = await db.execute(
+        select(
+            Organization.id,
+            Organization.name,
+            Organization.inn,
+            func.count(func.distinct(TenderParticipant.tender_id)).label("wins"),
+            func.coalesce(func.sum(TenderParticipant.bid_price), 0).label("won_sum"),
+            Tender.currency,
+        )
+        .join(TenderParticipant, TenderParticipant.organization_id == Organization.id)
+        .join(Tender, Tender.id == TenderParticipant.tender_id)
+        .where(
+            Tender.customer_id == customer_id,
+            TenderParticipant.result == ParticipantResult.WON,
+        )
+        .group_by(Organization.id, Organization.name, Organization.inn, Tender.currency)
+        .order_by(func.count(func.distinct(TenderParticipant.tender_id)).desc())
+        .limit(10)
+    )
+
+    return {
+        "customer": {
+            "id": str(customer.id),
+            "name": customer.full_name or customer.name,
+            "inn": customer.inn,
+            "region": customer.region,
+        },
+        "summary": {
+            "tenders_count": tenders_count,
+            "nmck_by_currency": [
+                {"currency": currency or "RUB", "total": float(total or 0)}
+                for currency, _count, total in currency_rows
+            ],
+            "average_reduction_percent": float(average_reduction) if average_reduction is not None else None,
+            "failed_count": int(failed_count or 0),
+        },
+        "top_winners": [
+            {
+                "id": str(org_id),
+                "name": name,
+                "inn": inn,
+                "wins": int(wins or 0),
+                "won_sum": float(won_sum or 0),
+                "currency": currency or "RUB",
+            }
+            for org_id, name, inn, wins, won_sum, currency in winners.all()
+        ],
     }

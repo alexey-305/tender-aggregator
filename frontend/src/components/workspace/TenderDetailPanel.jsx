@@ -3,6 +3,7 @@ import { api, ApiError } from "../../api/client.js";
 import { STATUS_LABELS } from "../WorkboardColumn.jsx";
 import LabelChips from "../LabelChips.jsx";
 import { formatMoney, formatDate, formatDateTime, daysLeftLabel } from "../../utils/format.js";
+import CustomerAnalytics from "./CustomerAnalytics.jsx";
 
 // Правая колонка — ровно половина ширины экрана (workspace__detail в
 // styles.css), карточка закупки, вдохновлённая Тендерпланом, но не копия
@@ -373,6 +374,7 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
             <Row label="ОГРН" value={tender.customer.ogrn} />
             <Row label="Регион" value={tender.customer.region} />
             <Row label="Юридический адрес" value={tender.customer.legal_address} />
+            <CustomerAnalytics customerId={tender.customer.id} />
           </>
         )}
         <Row label="Место поставки" value={tender.delivery_address} />
