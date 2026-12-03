@@ -433,3 +433,50 @@ async def test_requirements_advantages_and_delivery_address_filters(db_session):
     assert str(matching.id) in requirements_ids and str(other.id) not in requirements_ids
     assert str(matching.id) in advantages_ids and str(other.id) not in advantages_ids
     assert str(matching.id) in address_ids and str(other.id) not in address_ids
+
+
+
+@pytest.mark.asyncio
+async def test_procurement_category_filter_matches_tender_and_lots(db_session):
+    from app.models import TenderLot
+
+    goods = await _make_tender(
+        db_session,
+        registry_number="TEST-KEYS-CATEGORY-GOODS",
+        procurement_category="goods",
+    )
+    mixed = await _make_tender(
+        db_session,
+        registry_number="TEST-KEYS-CATEGORY-LOT",
+        procurement_category=None,
+    )
+    other = await _make_tender(
+        db_session,
+        registry_number="TEST-KEYS-CATEGORY-OTHER",
+        procurement_category="service",
+    )
+    db_session.add(TenderLot(
+        tender_id=mixed.id,
+        lot_number="1",
+        subject="Поставка насосов",
+        procurement_category="goods",
+    ))
+    await db_session.commit()
+
+    ids = await _run(db_session, {"procurement_categories": ["goods"]})
+    assert str(goods.id) in ids
+    assert str(mixed.id) in ids
+    assert str(other.id) not in ids
+
+
+@pytest.mark.asyncio
+async def test_procurement_category_filter_does_not_treat_unknown_as_goods(db_session):
+    unknown = await _make_tender(
+        db_session,
+        registry_number="TEST-KEYS-CATEGORY-UNKNOWN",
+        procurement_category=None,
+    )
+    await db_session.commit()
+
+    ids = await _run(db_session, {"procurement_categories": ["goods"]})
+    assert str(unknown.id) not in ids

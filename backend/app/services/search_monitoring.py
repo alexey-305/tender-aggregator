@@ -118,6 +118,20 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
     if delivery_regions:
         stmt = stmt.where(or_(*[Tender.delivery_region.ilike(f"%{value}%") for value in delivery_regions]))
 
+    procurement_categories = filters.get("procurement_categories") or []
+    if isinstance(procurement_categories, str):
+        procurement_categories = [procurement_categories]
+    allowed_categories = {"goods", "work", "service"}
+    procurement_categories = [value for value in procurement_categories if value in allowed_categories]
+    if procurement_categories:
+        lot_category_match = select(TenderLot.tender_id).where(
+            TenderLot.procurement_category.in_(procurement_categories)
+        )
+        stmt = stmt.where(or_(
+            Tender.procurement_category.in_(procurement_categories),
+            Tender.id.in_(lot_category_match),
+        ))
+
     customer_inns = filters.get("customer_inns") or []
     if isinstance(customer_inns, str):
         customer_inns = [customer_inns]

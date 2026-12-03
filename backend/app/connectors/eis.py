@@ -192,6 +192,47 @@ def _parse_date_with_time_flag(value: str | None) -> tuple[datetime | None, bool
     return _parse_date_only(value), False
 
 
+def _classify_procurement_category(subject: str | None) -> str | None:
+    """Conservative lot/tender category inference; ambiguous wording stays unknown.
+
+    Values are stable API codes: goods, work, service. We only classify explicit
+    procurement wording; absence of a match is not interpreted as any category.
+    """
+    import re
+
+    value = " ".join((subject or "").lower().split())
+    if not value:
+        return None
+
+    service_patterns = (
+        r"оказани[ея] услуг", r"услуг[аи] по", r"услуги на",
+        r"техническ\w* обслуживан", r"транспортн\w* услуг",
+        r"перевозк", r"аренд", r"охран", r"уборк", r"обучен",
+        r"консультац", r"эксплуатац", r"содержан", r"организац\w* питан",
+        r"дезинфекц", r"медицинск\w* осмотр",
+    )
+    work_patterns = (
+        r"выполнени[ея] работ", r"строительств", r"капитальн\w* ремонт",
+        r"текущ\w* ремонт", r"ремонт\w*", r"монтаж\w*", r"реконструкц",
+        r"благоустройств", r"демонтаж", r"снос здан", r"проектирован",
+    )
+    goods_patterns = (
+        r"поставк", r"приобретени", r"закупк\w* товар", r"товар\w*",
+        r"оборудован", r"материал\w*", r"издели", r"комплектующ",
+        r"лекарственн", r"топлив", r"мебел", r"канцеляр",
+    )
+    matches = {
+        category
+        for category, patterns in (
+            ("service", service_patterns),
+            ("work", work_patterns),
+            ("goods", goods_patterns),
+        )
+        if any(re.search(pattern, value) for pattern in patterns)
+    }
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
 def _parse_notification_xml(raw: bytes) -> RawTenderCard:
     """Разбор одного XML-файла epNotificationEF2020 из архива getDocsByOrgRegion."""
     root = ET.fromstring(raw)
@@ -370,6 +411,7 @@ def _parse_purchase_objects(notification_info: ET.Element | None) -> list[dict]:
             {
                 "lot_number": str(idx),
                 "subject": _text(_child(purchase_object, "name")) or "",
+                "procurement_category": _classify_procurement_category(_text(_child(purchase_object, "name"))),
                 "okpd2": _text(_child(okpd2_elem, "OKPDCode")) if okpd2_elem is not None else None,
                 "ktru": _text(_child(ktru, "code")) if ktru is not None else None,
                 "quantity": float(quantity_raw) if quantity_raw else None,
@@ -677,6 +719,7 @@ class EisConnector(BaseConnector):
         return {
             "title": (data.get("subject") or card.external_id)[:1024],
             "subject": data.get("subject") or "",
+            "procurement_category": _classify_procurement_category(data.get("subject")),
             "law": TenderLaw.FZ_44,
             "procedure_type": procedure_type,
             "status": TenderStatus.PUBLISHED,

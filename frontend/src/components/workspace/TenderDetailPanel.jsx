@@ -528,6 +528,7 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
             <tr>
               <th>№</th>
               <th>Предмет</th>
+              <th>Категория</th>
               <th>ОКПД2</th>
               <th>Кол-во</th>
               <th>НМЦК</th>
@@ -538,6 +539,7 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
               <tr key={lot.id}>
                 <td>{lot.lot_number}</td>
                 <td>{lot.subject}</td>
+                <td>{({ goods: "Товар", work: "Работа", service: "Услуга" })[lot.procurement_category] || "Не определено"}</td>
                 <td>{lot.okpd2 || "—"}</td>
                 <td>{lot.quantity ? `${lot.quantity} ${lot.unit || ""}` : "—"}</td>
                 <td>{formatMoney(lot.nmck, tender.currency)}</td>

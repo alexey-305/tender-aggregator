@@ -30,6 +30,7 @@ class Tender(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     subject: Mapped[str] = mapped_column(Text)
 
     law: Mapped[TenderLaw] = mapped_column(pg_enum(TenderLaw, "tender_law"))
+    procurement_category: Mapped[str | None] = mapped_column(String(16), nullable=True)
     procedure_type: Mapped[ProcedureType] = mapped_column(
         pg_enum(ProcedureType, "procedure_type"), default=ProcedureType.OTHER
     )
@@ -165,6 +166,7 @@ class TenderLot(UUIDPrimaryKeyMixin, Base):
 
     lot_number: Mapped[str] = mapped_column(String(32))
     subject: Mapped[str] = mapped_column(Text)
+    procurement_category: Mapped[str | None] = mapped_column(String(16), nullable=True)
     nmck: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
     okpd2: Mapped[str | None] = mapped_column(String(32), nullable=True)
     ktru: Mapped[str | None] = mapped_column(String(32), nullable=True)

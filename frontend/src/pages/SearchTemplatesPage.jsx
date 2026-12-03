@@ -59,6 +59,7 @@ const EMPTY_FORM = {
   delivery_address_contains: "",
   security_form_contains: "",
   national_regime: [],
+  procurement_categories: [],
 };
 
 // Реальный баг (2026-12-03, правки пользователя "больше полей для фильтра в
@@ -104,6 +105,7 @@ function buildFilters(form) {
   if (form.submission_deadline_from) filters.submission_deadline_from = form.submission_deadline_from;
   if (form.submission_deadline_to) filters.submission_deadline_to = form.submission_deadline_to;
   if (form.national_regime.length) filters.national_regime = form.national_regime;
+  if (form.procurement_categories.length) filters.procurement_categories = form.procurement_categories;
   if (form.law) filters.law = form.law;
   if (form.region.trim()) filters.region = form.region.trim();
   if (form.status) filters.status = form.status;
@@ -141,6 +143,7 @@ function describeFilters(filters) {
   if (filters.delivery_address_contains) parts.push(`место поставки: ${filters.delivery_address_contains}`);
   if (filters.security_form_contains) parts.push(`форма обеспечения: ${filters.security_form_contains}`);
   if (filters.national_regime?.length) parts.push(`национальный режим: ${filters.national_regime.join(", ")}`);
+  if (filters.procurement_categories?.length) parts.push(`категория: ${filters.procurement_categories.map((x) => ({ goods: "товар", work: "работа", service: "услуга" }[x] || x)).join(", ")}`);
   if (filters.submission_deadline_days != null) parts.push(`срок подачи: ${filters.submission_deadline_days} дн.`);
   if (filters.independent_guarantee) parts.push(`независимая гарантия: ${filters.independent_guarantee}`);
   if (filters.active_only) parts.push("только активные");
@@ -266,6 +269,7 @@ export default function SearchTemplatesPage() {
       delivery_address_contains: filters.delivery_address_contains || "",
       security_form_contains: filters.security_form_contains || "",
       national_regime: filters.national_regime || [],
+      procurement_categories: filters.procurement_categories || [],
       status: filters.status || "",
       min_nmck: filters.min_nmck ?? "",
       max_nmck: filters.max_nmck ?? "",
@@ -438,6 +442,22 @@ export default function SearchTemplatesPage() {
         </select>
         <input type="number" min="0" max="100" step="0.1" placeholder="Обеспечение заявки от (%)" value={form.bid_security_percent_min} onChange={set("bid_security_percent_min")} />
         <input type="number" min="0" max="100" step="0.1" placeholder="Обеспечение контракта от (%)" value={form.contract_security_percent_min} onChange={set("contract_security_percent_min")} />
+        <label className="saved-key-form__field">
+          <span>Категория предмета закупки</span>
+          <select
+            multiple
+            value={form.procurement_categories}
+            onChange={(e) => setForm((prev) => ({
+              ...prev,
+              procurement_categories: Array.from(e.target.selectedOptions, (option) => option.value),
+            }))}
+          >
+            <option value="goods">Товар</option>
+            <option value="work">Работа</option>
+            <option value="service">Услуга</option>
+          </select>
+          <small>Выбирайте несколько категорий с Ctrl/Command. Неопределённые по тексту позиции не считаются совпадением.</small>
+        </label>
         <input type="text" placeholder="Условия оплаты содержат…" value={form.payment_terms_contains} onChange={set("payment_terms_contains")} />
         <input type="text" placeholder="Требования к участникам содержат…" value={form.participant_requirements_contains} onChange={set("participant_requirements_contains")} />
         <input type="text" placeholder="Преимущества содержат…" value={form.advantages_contains} onChange={set("advantages_contains")} />

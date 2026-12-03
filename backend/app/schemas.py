@@ -180,6 +180,7 @@ class TenderLotOut(BaseModel):
     id: uuid.UUID
     lot_number: str
     subject: str
+    procurement_category: str | None = None
     nmck: float | None = None
     okpd2: str | None = None
     ktru: str | None = None
@@ -191,6 +192,7 @@ class TenderBase(BaseModel):
     registry_number: str
     title: str
     subject: str
+    procurement_category: str | None = None
     law: TenderLaw
     procedure_type: ProcedureType = ProcedureType.OTHER
     nmck: float | None = None

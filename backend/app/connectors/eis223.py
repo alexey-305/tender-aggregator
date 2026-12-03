@@ -94,7 +94,7 @@ from app.connectors.base import (
     RawTenderCard,
     RawTenderRef,
 )
-from app.connectors.eis import _child, _local, _text, _parse_date_with_time_flag  # честно переиспользуем, не дублируем
+from app.connectors.eis import _child, _local, _text, _parse_date_with_time_flag, _classify_procurement_category  # честно переиспользуем, не дублируем
 from app.models.enums import ProcedureType, TenderLaw, TenderStatus
 from app.services.eis_client import EisClient, EisClientError
 
@@ -362,6 +362,7 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
             lots.append({
                 "lot_number": ordinal,
                 "subject": subject,
+                "procurement_category": _classify_procurement_category(subject),
                 "nmck": initial_sum,
                 "okpd2": lot_okpd2,
                 "ktru": None,
@@ -371,6 +372,7 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
 
     data_dict = {
         "subject": name or "",
+        "procurement_category": _classify_procurement_category(name),
         # .value, не сам enum — card.data должен оставаться JSON-сериализуемым
         # (уходит целиком в TenderOrigin.raw_payload), тот же приём, что и в
         # eis.py.

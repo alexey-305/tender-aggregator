@@ -54,6 +54,7 @@ from app.models import (
 _WATCH_FIELD_LABELS = {
     "title": "название закупки",
     "subject": "предмет закупки",
+    "procurement_category": "категория предмета закупки",
     "nmck": "НМЦК",
     "region": "регион заказчика",
     "delivery_region": "регион поставки",
@@ -120,7 +121,7 @@ async def _notify_favorite_watchers(
 
 
 TRACKED_FIELDS = (
-    "title", "subject", "nmck", "region", "submission_end_date", "status",
+    "title", "subject", "procurement_category", "nmck", "region", "submission_end_date", "status",
     "procedure_type", "procedure_date", "results_date", "okpd2",
     "delivery_address", "delivery_region", "participant_requirements", "advantages",
     "bid_security_amount", "contract_security_amount", "bid_security_required",
@@ -426,12 +427,21 @@ async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[
     added_lots: list[str] = []
     for lot in lots:
         if lot["lot_number"] in existing_numbers:
+            existing = (await session.execute(
+                select(TenderLot).where(
+                    TenderLot.tender_id == tender_id,
+                    TenderLot.lot_number == lot["lot_number"],
+                )
+            )).scalar_one_or_none()
+            if existing is not None and lot.get("procurement_category"):
+                existing.procurement_category = lot["procurement_category"]
             continue
         session.add(
             TenderLot(
                 tender_id=tender_id,
                 lot_number=lot["lot_number"],
                 subject=lot["subject"],
+                procurement_category=lot.get("procurement_category"),
                 nmck=lot.get("nmck"),
                 okpd2=lot.get("okpd2"),
                 ktru=lot.get("ktru"),
