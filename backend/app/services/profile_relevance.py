@@ -3,6 +3,28 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+import re
+
+
+_WORD = re.compile(r"[\w-]+", re.UNICODE)
+
+
+def _matches_words(text: str, term: str) -> bool:
+    if term in text:
+        return True
+    text_words = [word.casefold() for word in _WORD.findall(text)]
+    term_words = [word.casefold() for word in _WORD.findall(term)]
+    if not term_words:
+        return False
+    for wanted in term_words:
+        if len(wanted) < 4:
+            if wanted not in text_words:
+                return False
+            continue
+        stem = wanted[: max(4, len(wanted) - 2)]
+        if not any(word.startswith(stem) or stem.startswith(word[:4]) for word in text_words):
+            return False
+    return True
 
 
 def _as_terms(filters: dict) -> list[str]:
@@ -32,10 +54,10 @@ def build_profile_relevance(tenders: Iterable, filters: dict, document_matches: 
         reasons: list[str] = []
         for term in terms:
             needle = term.casefold()
-            if needle in title:
+            if _matches_words(title, needle):
                 scores.append(100)
                 reasons.append(f"«{term}» — название/предмет закупки")
-            elif needle in description:
+            elif _matches_words(description, needle):
                 scores.append(85)
                 reasons.append(f"«{term}» — описание закупки")
             elif any(needle in value or value in needle for value in doc_terms if value):
