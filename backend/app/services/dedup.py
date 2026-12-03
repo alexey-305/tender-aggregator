@@ -336,9 +336,12 @@ async def _sync_documents(session: AsyncSession, *, tender_id: uuid.UUID, docume
             select(TenderDocument).where(TenderDocument.tender_id == tender_id)
         )
     ).scalars().all()
-    existing_by_url = {row.file_url: row for row in existing_docs}
+    existing_by_url: dict[str, TenderDocument] = {}
     latest_by_name: dict[str, TenderDocument] = {}
     for row in existing_docs:
+        by_url = existing_by_url.get(row.file_url)
+        if by_url is None or row.version_number > by_url.version_number:
+            existing_by_url[row.file_url] = row
         key = (row.file_name or "").strip().casefold()
         current = latest_by_name.get(key)
         if current is None or row.version_number > current.version_number:
