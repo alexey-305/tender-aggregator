@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import select
 
 from app.connectors.base import RawTenderCard
-from app.models import ElectronicPlatform, Tender, TenderDocument, TenderLaw, TenderLot, TenderOrigin, TenderVersion
+from app.models import ElectronicPlatform, Tender, TenderChange, TenderDocument, TenderLaw, TenderLot, TenderOrigin, TenderVersion
 from app.services.dedup import upsert_tender_from_card
 
 REGISTRY_NUMBER = "TEST-0000000000000001"
@@ -89,6 +89,13 @@ async def test_field_change_is_recorded_as_new_version(db_session):
     )
 
     assert r2.changed_fields == ["title"]
+    title_change = (
+        await db_session.execute(
+            select(TenderChange).where(TenderChange.tender_id == r1.tender.id, TenderChange.field_name == "title")
+        )
+    ).scalar_one()
+    assert title_change.old_value == "Старое название"
+    assert title_change.new_value == "Новое название"
 
     versions = (
         await db_session.execute(select(TenderVersion).where(TenderVersion.tender_id == r1.tender.id))
@@ -157,6 +164,12 @@ async def test_documents_from_card_are_synced_and_deduplicated_by_url(db_session
         await db_session.execute(select(TenderDocument).where(TenderDocument.tender_id == result.tender.id))
     ).scalars().all()
     assert len(docs_after) == 3  # не 5 — два старых url не продублированы
+    changes = (
+        await db_session.execute(
+            select(TenderChange).where(TenderChange.tender_id == result.tender.id, TenderChange.field_name == "document")
+        )
+    ).scalars().all()
+    assert len(changes) == 3
 
 
 @pytest.mark.asyncio
@@ -275,3 +288,9 @@ async def test_lots_from_card_are_synced_and_deduplicated_by_lot_number(db_sessi
         await db_session.execute(select(TenderLot).where(TenderLot.tender_id == result.tender.id))
     ).scalars().all()
     assert len(lots_after) == 2
+    lot_changes = (
+        await db_session.execute(
+            select(TenderChange).where(TenderChange.tender_id == result.tender.id, TenderChange.field_name == "lot_added")
+        )
+    ).scalars().all()
+    assert len(lot_changes) == 2

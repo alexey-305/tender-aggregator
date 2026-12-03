@@ -309,3 +309,61 @@ async def test_send_digest_falls_back_to_internal_notification_without_smtp(db_s
     assert len(notifications) == 1
     assert notifications[0].channel == NotificationChannel.INTERNAL  # честный fallback, не EMAIL
     assert account.last_digest_sent_at is not None
+
+
+
+@pytest.mark.asyncio
+async def test_notification_api_is_scoped_to_account_and_user(db_session):
+    from app.deps import get_current_account_membership
+    from app.models import AccountMember, AccountRole
+
+    account_a = Account(name="Notifications account A")
+    account_b = Account(name="Notifications account B")
+    db_session.add_all([account_a, account_b])
+    await db_session.flush()
+
+    user_a = User(email=f"notifications-a-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x")
+    user_b = User(email=f"notifications-b-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x")
+    db_session.add_all([user_a, user_b])
+    await db_session.flush()
+    member_a = AccountMember(account_id=account_a.id, user_id=user_a.id, role=AccountRole.OWNER)
+    member_b = AccountMember(account_id=account_b.id, user_id=user_b.id, role=AccountRole.OWNER)
+    db_session.add_all([member_a, member_b])
+    await db_session.flush()
+
+    own = Notification(
+        account_id=account_a.id, user_id=user_a.id,
+        channel=NotificationChannel.INTERNAL, title="Моё уведомление",
+    )
+    foreign = Notification(
+        account_id=account_b.id, user_id=user_b.id,
+        channel=NotificationChannel.INTERNAL, title="Чужое уведомление",
+    )
+    db_session.add_all([own, foreign])
+    await db_session.commit()
+
+    from app.database import get_db
+    from app.deps import get_current_account_membership
+    from app.main import app
+    from httpx import ASGITransport, AsyncClient
+
+    async def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_account_membership] = lambda: (user_a, account_a, member_a)
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get("/api/notifications")
+            count = await client.get("/api/notifications/unread-count")
+            forbidden = await client.patch(f"/api/notifications/{foreign.id}/read")
+            marked = await client.patch(f"/api/notifications/{own.id}/read")
+        assert response.status_code == 200
+        assert [row["id"] for row in response.json()] == [str(own.id)]
+        assert count.json()["count"] == 1
+        assert forbidden.status_code == 404
+        assert marked.status_code == 200
+        assert marked.json()["is_read"] is True
+    finally:
+        app.dependency_overrides.clear()

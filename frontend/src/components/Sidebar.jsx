@@ -14,11 +14,13 @@ const NAV_ITEMS = [
   { to: "/favorites", label: "Избранное", icon: "⭐" },
   { to: "/nmck", label: "Калькулятор НМЦК", icon: "🧮" },
   { to: "/analytics", label: "Аналитика", icon: "📊" },
+  { to: "/notifications", label: "Уведомления", icon: "🔔" },
 ];
 
 export default function Sidebar() {
   const { me, logout } = useAuth();
   const [templates, setTemplates] = useState([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -29,6 +31,15 @@ export default function Sidebar() {
   // (WorkspacePage читает ?template=&label= из URL).
   useEffect(() => {
     api.listSearchTemplates().then(setTemplates).catch(() => setTemplates([]));
+  }, [location.pathname]);
+
+  useEffect(() => {
+    const loadUnread = () => api.getUnreadNotificationCount()
+      .then((result) => setUnreadNotifications(result.count || 0))
+      .catch(() => setUnreadNotifications(0));
+    loadUnread();
+    window.addEventListener("notifications:updated", loadUnread);
+    return () => window.removeEventListener("notifications:updated", loadUnread);
   }, [location.pathname]);
 
   const activeTemplateId = new URLSearchParams(location.search).get("template");
@@ -54,6 +65,9 @@ export default function Sidebar() {
             >
               <span className="sidebar__icon">{item.icon}</span>
               <span>{item.label}</span>
+              {item.to === "/notifications" && unreadNotifications > 0 && (
+                <span className="sidebar__notification-count">{unreadNotifications > 99 ? "99+" : unreadNotifications}</span>
+              )}
             </NavLink>
 
             {item.expandable && templates.length > 0 && (

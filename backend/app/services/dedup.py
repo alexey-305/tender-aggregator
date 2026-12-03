@@ -47,7 +47,14 @@ from app.models import (
     TenderVersion,
 )
 
-TRACKED_FIELDS = ("title", "subject", "nmck", "region", "submission_end_date", "status")
+TRACKED_FIELDS = (
+    "title", "subject", "nmck", "region", "submission_end_date", "status",
+    "procedure_type", "procedure_date", "results_date", "okpd2",
+    "delivery_address", "delivery_region", "participant_requirements", "advantages",
+    "bid_security_amount", "contract_security_amount", "bid_security_required",
+    "contract_security_required", "advance_percent", "sme_only", "national_regime",
+    "payment_terms", "source_url",
+)
 
 
 @dataclass
@@ -172,14 +179,16 @@ async def upsert_tender_from_card(
         result = await session.execute(select(Tender).where(Tender.registry_number == card.registry_number))
         tender = result.scalar_one_or_none()
 
+    before_snapshot: dict = {}
     if tender is None:
         tender = Tender(registry_number=card.registry_number or f"{source_code}:{card.external_id}", **defaults)
         session.add(tender)
         await session.flush()
         created = True
-        changed_fields = list(defaults.keys())
+        changed_fields = [field for field in TRACKED_FIELDS if getattr(tender, field, None) is not None]
     else:
-        before = _snapshot(tender)
+        before_snapshot = _snapshot(tender)
+        before = before_snapshot
         for field, value in defaults.items():
             # A missing value in a source payload is not evidence that the
             # previously known value disappeared. Keep the last known fact;
@@ -222,7 +231,8 @@ async def upsert_tender_from_card(
                     tender_id=tender.id,
                     kind=ChangeKind.CREATED if created else ChangeKind.FIELD_UPDATED,
                     field_name=field,
-                    new_value=str(getattr(tender, field)),
+                    old_value=before_snapshot.get(field),
+                    new_value=_snapshot(tender).get(field),
                     source_id=source.id,
                 )
             )
@@ -270,6 +280,13 @@ async def _sync_documents(session: AsyncSession, *, tender_id: uuid.UUID, docume
                 document_type=doc.get("doc_kind_name"),
             )
         )
+        session.add(TenderChange(
+            tender_id=tender_id,
+            kind=ChangeKind.DOCUMENT_ADDED,
+            field_name="document",
+            new_value=doc["file_name"],
+        ))
+        existing_urls.add(doc["url"])
 
 
 async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[dict]) -> None:
@@ -309,6 +326,13 @@ async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[
                 unit=lot.get("unit"),
             )
         )
+        session.add(TenderChange(
+            tender_id=tender_id,
+            kind=ChangeKind.FIELD_UPDATED,
+            field_name="lot_added",
+            new_value=f"{lot['lot_number']}: {lot['subject']}",
+        ))
+        existing_numbers.add(lot["lot_number"])
 
 
 async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None:
@@ -334,13 +358,24 @@ async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None
 
     changed = False
     if protocol.get("final_price") is not None and tender.final_price != protocol["final_price"]:
+        old_value = str(tender.final_price) if tender.final_price is not None else None
         tender.final_price = protocol["final_price"]
+        session.add(TenderChange(
+            tender_id=tender.id, kind=ChangeKind.FIELD_UPDATED,
+            field_name="final_price", old_value=old_value, new_value=str(protocol["final_price"]),
+        ))
         changed = True
     if (
         protocol.get("participants_count") is not None
         and tender.participants_count != protocol["participants_count"]
     ):
+        old_value = str(tender.participants_count) if tender.participants_count is not None else None
         tender.participants_count = protocol["participants_count"]
+        session.add(TenderChange(
+            tender_id=tender.id, kind=ChangeKind.FIELD_UPDATED,
+            field_name="participants_count", old_value=old_value,
+            new_value=str(protocol["participants_count"]),
+        ))
         changed = True
 
     if changed:
@@ -359,7 +394,10 @@ async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None
     )
     protocol_row = existing.scalar_one_or_none()
     protocol_date = _parse_protocol_dt(protocol.get("protocol_date"))
+    protocol_changed = False
+    old_protocol_value = None
     if protocol_row is None:
+        protocol_changed = True
         protocol_row = TenderProtocol(
             tender_id=tender.id,
             protocol_type=protocol_type,
@@ -370,10 +408,30 @@ async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None
         )
         session.add(protocol_row)
     else:
+        new_commission = protocol.get("commission_members") or []
+        new_applications = protocol.get("applications") or []
+        protocol_changed = (
+            protocol_row.protocol_number != protocol.get("protocol_number")
+            or protocol_row.published_at != protocol_date
+            or protocol_row.commission_members != new_commission
+            or protocol_row.applications != new_applications
+        )
+        old_protocol_value = protocol_row.protocol_number or (
+            protocol_row.published_at.isoformat() if protocol_row.published_at else None
+        )
         protocol_row.protocol_number = protocol.get("protocol_number")
         protocol_row.published_at = protocol_date
-        protocol_row.commission_members = protocol.get("commission_members") or []
-        protocol_row.applications = protocol.get("applications") or []
+        protocol_row.commission_members = new_commission
+        protocol_row.applications = new_applications
+
+    if protocol_changed:
+        session.add(TenderChange(
+            tender_id=tender.id,
+            kind=ChangeKind.FIELD_UPDATED,
+            field_name="protocol",
+            old_value=old_protocol_value,
+            new_value=protocol.get("protocol_number") or (protocol_date.isoformat() if protocol_date else "Протокол"),
+        ))
 
     await session.flush()
     return tender
@@ -383,6 +441,7 @@ def _parse_protocol_dt(value: str | None) -> datetime | None:
     if not value:
         return None
     try:
-        return datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(value)
+        return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
     except ValueError:
         return None

@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     AccountMember,
+    ChangeKind,
     Notification,
     NotificationChannel,
     Organization,
@@ -32,6 +33,7 @@ from app.models import (
     SearchTemplate,
     TenderLot,
     Tender,
+    TenderChange,
     TenderLaw,
     TenderStatus,
 )
@@ -55,6 +57,7 @@ class MonitoringRunResult:
     template_id: object
     total_matches: int
     new_matches: int
+    changed_matches: int
     notifications_created: int
 
 
@@ -310,11 +313,28 @@ async def run_template_monitoring(session: AsyncSession, template: SearchTemplat
     total_matches = len(matched_tenders)
 
     new_matches: list[Tender] = []
+    changed_matches: dict[uuid.UUID, list[TenderChange]] = {}
     notifications_created = 0
     if template.last_run_at is not None:
         new_matches = [tender for tender in matched_tenders if tender.created_at > template.last_run_at]
+        new_ids = {tender.id for tender in new_matches}
+        matched_ids = [tender.id for tender in matched_tenders if tender.id not in new_ids]
+        if matched_ids:
+            change_rows = (
+                await session.execute(
+                    select(TenderChange)
+                    .where(
+                        TenderChange.tender_id.in_(matched_ids),
+                        TenderChange.detected_at > template.last_run_at,
+                        TenderChange.kind != ChangeKind.CREATED,
+                    )
+                    .order_by(TenderChange.detected_at.asc())
+                )
+            ).scalars().all()
+            for change in change_rows:
+                changed_matches.setdefault(change.tender_id, []).append(change)
 
-        if new_matches:
+        if new_matches or changed_matches:
             members = (
                 (
                     await session.execute(
@@ -338,6 +358,46 @@ async def run_template_monitoring(session: AsyncSession, template: SearchTemplat
                     )
                     notifications_created += 1
 
+            matched_by_id = {tender.id: tender for tender in matched_tenders}
+            for tender_id, changes in list(changed_matches.items())[:MAX_NOTIFICATIONS_PER_RUN]:
+                tender = matched_by_id.get(tender_id)
+                if tender is None:
+                    continue
+                field_labels = {
+                    "nmck": "НМЦК",
+                    "submission_end_date": "срок подачи заявок",
+                    "status": "статус",
+                    "procedure_date": "дата процедуры",
+                    "results_date": "дата подведения итогов",
+                    "contract_security_amount": "обеспечение контракта",
+                    "bid_security_amount": "обеспечение заявки",
+                    "advance_percent": "аванс",
+                    "delivery_address": "место поставки",
+                    "delivery_region": "регион поставки",
+                    "document": "документация",
+                    "lot_added": "позиции закупки",
+                    "final_price": "цена контракта",
+                    "participants_count": "количество участников",
+                    "protocol": "протокол подведения итогов",
+                }
+                changed_fields = list(dict.fromkeys(
+                    field_labels.get(change.field_name, change.field_name)
+                    for change in changes if change.field_name
+                ))
+                body = "Обновлены сведения: " + ", ".join(changed_fields) if changed_fields else "Обновились сведения о закупке"
+                for member in members:
+                    session.add(
+                        Notification(
+                            account_id=template.account_id,
+                            user_id=member.user_id,
+                            channel=NotificationChannel.INTERNAL,
+                            title=f'Изменена закупка по шаблону «{template.name}»',
+                            body=f"{tender.title or tender.subject}. {body}",
+                            related_tender_id=tender.id,
+                        )
+                    )
+                    notifications_created += 1
+
     template.last_run_at = run_at
     template.last_found_count = total_matches
 
@@ -345,6 +405,7 @@ async def run_template_monitoring(session: AsyncSession, template: SearchTemplat
         template_id=template.id,
         total_matches=total_matches,
         new_matches=len(new_matches),
+        changed_matches=len(changed_matches),
         notifications_created=notifications_created,
     )
 

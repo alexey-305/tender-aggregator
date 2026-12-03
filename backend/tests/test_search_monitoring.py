@@ -24,10 +24,12 @@ from sqlalchemy import select
 from app.models import (
     Account,
     AccountMember,
+    ChangeKind,
     AccountRole,
     Notification,
     SearchTemplate,
     Tender,
+    TenderChange,
     TenderLaw,
     User,
 )
@@ -142,3 +144,46 @@ async def test_second_run_notifies_only_about_new_match(db_session):
     assert notifications[0].user_id == user.id
     assert notifications[0].related_tender_id == new_tender.id
     assert notifications[0].channel.value == "internal"
+
+
+
+@pytest.mark.asyncio
+async def test_second_run_notifies_when_existing_matching_tender_changes(db_session):
+    account, user = await _make_account_with_member(db_session)
+    tender = await _make_tender(
+        db_session,
+        registry_number="TEST-MON-CHANGED-0001",
+        region=REGION,
+        created_at=datetime.now(timezone.utc) - timedelta(days=1),
+    )
+    template = SearchTemplate(account_id=account.id, name="Саратов", filters={"region": REGION})
+    db_session.add(template)
+    await db_session.flush()
+
+    first = await run_template_monitoring(db_session, template)
+    assert first.new_matches == 0
+    assert first.changed_matches == 0
+    assert first.notifications_created == 0
+
+    db_session.add(TenderChange(
+        tender_id=tender.id,
+        kind=ChangeKind.FIELD_UPDATED,
+        field_name="nmck",
+        old_value="100000",
+        new_value="120000",
+        detected_at=template.last_run_at + timedelta(seconds=1),
+    ))
+    await db_session.flush()
+
+    second = await run_template_monitoring(db_session, template)
+    assert second.new_matches == 0
+    assert second.changed_matches == 1
+    assert second.notifications_created == 1
+
+    notifications = (
+        await db_session.execute(select(Notification).where(Notification.account_id == account.id))
+    ).scalars().all()
+    assert len(notifications) == 1
+    assert notifications[0].user_id == user.id
+    assert "Изменена закупка" in notifications[0].title
+    assert "НМЦК" in notifications[0].body

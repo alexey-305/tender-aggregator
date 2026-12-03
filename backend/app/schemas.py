@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 from pydantic import EmailStr
 
-from app.models import AccountRole, OrganizationRole, ProcedureType, TenderLaw, TenderStatus, WorkboardStatus
+from app.models import AccountRole, NotificationChannel, OrganizationRole, ProcedureType, TenderLaw, TenderStatus, WorkboardStatus
 
 
 class AccountOut(BaseModel):
@@ -334,6 +334,18 @@ class SavedTenderOut(BaseModel):
     # из ORM-объекта (from_attributes здесь намеренно не используется), см.
     # роутер app/routers/saved_tenders.py.
     stage: Literal["applications", "auction", "contract"]
+
+
+class NotificationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    channel: NotificationChannel
+    title: str
+    body: str | None = None
+    related_tender_id: uuid.UUID | None = None
+    is_read: bool
+    created_at: datetime
 
 
 class SearchTemplateBase(BaseModel):

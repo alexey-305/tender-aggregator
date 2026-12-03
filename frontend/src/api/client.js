@@ -139,6 +139,10 @@ export const api = {
   syncSource: (code) => request(`/sources/${code}/sync`, { method: "POST" }),
 
   getAnalytics: () => request("/analytics/overview"),
+  listNotifications: (unreadOnly = false) => request(`/notifications${unreadOnly ? "?unread_only=true" : ""}`),
+  getUnreadNotificationCount: () => request("/notifications/unread-count"),
+  markNotificationRead: (id) => request(`/notifications/${id}/read`, { method: "PATCH" }),
+  markAllNotificationsRead: () => request("/notifications/read-all", { method: "POST" }),
   calculateNmck: (payload) =>
     request("/nmck/calculate", { method: "POST", body: JSON.stringify(payload) }),
 };
