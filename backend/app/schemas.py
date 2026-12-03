@@ -89,6 +89,7 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
+    account_id: uuid.UUID | None = None
 
 
 class TokenResponse(BaseModel):

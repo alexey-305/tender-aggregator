@@ -106,7 +106,19 @@ async def test_invite_requires_owner_or_admin_role(client: AsyncClient):
     resp = await client.post("/api/auth/members/invite", json={"email": email_b}, headers=headers_a)
     assert resp.status_code == 201
 
-    me = await client.get("/api/auth/me", headers={"Authorization": f"Bearer {resp.json()['access_token']}"})
+    assert resp.json()["role"] == "member"
+    assert resp.json()["user"]["email"] == email_b
+    assert "access_token" not in resp.json()
+
+    # Приглашённый пользователь сам выбирает аккаунт при входе; токен ему
+    # не передаётся администратору, который создал приглашение.
+    login = await client.post("/api/auth/login", json={
+        "email": email_b,
+        "password": "correct horse battery staple",
+        "account_id": reg_a["account"]["id"],
+    })
+    assert login.status_code == 200
+    me = await client.get("/api/auth/me", headers={"Authorization": f"Bearer {login.json()['access_token']}"})
     assert me.json()["role"] == "member"
 
 
@@ -160,7 +172,12 @@ async def test_create_member_requires_owner_or_admin_role(client: AsyncClient):
     invite = await client.post(
         "/api/auth/members/invite", json={"email": email_b}, headers={"Authorization": f"Bearer {reg_a['access_token']}"}
     )
-    member_headers = {"Authorization": f"Bearer {invite.json()['access_token']}"}
+    member_login = await client.post("/api/auth/login", json={
+        "email": email_b,
+        "password": "correct horse battery staple",
+        "account_id": reg_a["account"]["id"],
+    })
+    member_headers = {"Authorization": f"Bearer {member_login.json()['access_token']}"}
 
     resp = await client.post(
         "/api/auth/members",
@@ -168,6 +185,29 @@ async def test_create_member_requires_owner_or_admin_role(client: AsyncClient):
         headers=member_headers,
     )
     assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_account_settings_requires_admin_role(client: AsyncClient):
+    owner = await _register(client, email=f"settings-owner-{uuid.uuid4()}@example.com", account_name="Компания")
+    member_email = f"settings-member-{uuid.uuid4()}@example.com"
+    await _register(client, email=member_email, account_name="Другая компания")
+    await client.post(
+        "/api/auth/members/invite",
+        json={"email": member_email},
+        headers={"Authorization": f"Bearer {owner['access_token']}"},
+    )
+    login = await client.post("/api/auth/login", json={
+        "email": member_email,
+        "password": "correct horse battery staple",
+        "account_id": owner["account"]["id"],
+    })
+    response = await client.patch(
+        "/api/auth/account-settings",
+        json=_FULL_SETTINGS_PAYLOAD,
+        headers={"Authorization": f"Bearer {login.json()['access_token']}"},
+    )
+    assert response.status_code == 403
 
 
 @pytest.mark.asyncio
