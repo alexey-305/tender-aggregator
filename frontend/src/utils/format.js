@@ -8,14 +8,34 @@ export function formatMoney(value, currency = "RUB") {
   return new Intl.NumberFormat("ru-RU", { style: "currency", currency, maximumFractionDigits: 0 }).format(value);
 }
 
+const PROCUREMENT_TIME_ZONE = "Europe/Moscow";
+
+function moscowDayNumber(value) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: PROCUREMENT_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(value));
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return Math.floor(Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day)) / 86400000);
+}
+
 export function formatDate(value) {
   if (!value) return "—";
-  return new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium" }).format(new Date(value));
+  return new Intl.DateTimeFormat("ru-RU", {
+    dateStyle: "medium",
+    timeZone: PROCUREMENT_TIME_ZONE,
+  }).format(new Date(value));
 }
 
 export function formatDateTime(value) {
   if (!value) return "—";
-  return new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+  return new Intl.DateTimeFormat("ru-RU", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: PROCUREMENT_TIME_ZONE,
+  }).format(new Date(value));
 }
 
 // Сколько дней осталось до дедлайна — используется и в карточке списка (как
@@ -23,15 +43,12 @@ export function formatDateTime(value) {
 // прошёл (честно, не маскируется под "0 дней").
 export function daysLeft(deadlineIso, hasTime = true) {
   if (!deadlineIso) return null;
-  if (!hasTime) {
-    const deadline = new Date(deadlineIso);
-    const endDay = new Date(deadline.getFullYear(), deadline.getMonth(), deadline.getDate());
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    return Math.round((endDay.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-  }
-  const diffMs = new Date(deadlineIso).getTime() - Date.now();
-  return Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+  const deadlineMs = new Date(deadlineIso).getTime();
+  if (Number.isNaN(deadlineMs)) return null;
+  if (hasTime && deadlineMs <= Date.now()) return -1;
+
+  const dayDifference = moscowDayNumber(deadlineIso) - moscowDayNumber(Date.now());
+  return dayDifference < 0 ? -1 : dayDifference;
 }
 
 export function daysLeftLabel(deadlineIso, hasTime = true) {

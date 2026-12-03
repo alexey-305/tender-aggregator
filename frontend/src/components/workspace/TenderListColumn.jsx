@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../../api/client.js";
-import { formatMoney, daysLeftLabel } from "../../utils/format.js";
+import { formatMoney, formatDate, formatDateTime, daysLeftLabel } from "../../utils/format.js";
 
 // Средняя колонка — список закупок, подходящих под activeKey (встроенный
 // "Все тендеры"/"Избранное" или сохранённый шаблон слева). Ширина задаётся
@@ -259,7 +259,7 @@ const COMPARE_FIELDS = [
   ["Регион поставки", (t) => t.delivery_region],
   ["НМЦК", (t) => t.nmck == null ? null : formatMoney(t.nmck, t.currency)],
   ["Способ закупки", (t) => t.procedure_type],
-  ["Окончание подачи заявок", (t) => t.submission_end_date ? (t.submission_end_date_has_time ? new Date(t.submission_end_date).toLocaleString("ru-RU") : new Date(t.submission_end_date).toLocaleDateString("ru-RU")) : null],
+  ["Окончание подачи заявок", (t) => t.submission_end_date ? (t.submission_end_date_has_time ? formatDateTime(t.submission_end_date) : formatDate(t.submission_end_date)) : null],
   ["Обеспечение заявки", (t) => t.bid_security_required == null ? "Неизвестно" : t.bid_security_required ? "Есть" : "Нет"],
   ["Сумма обеспечения заявки", (t) => t.bid_security_amount == null ? null : formatMoney(t.bid_security_amount, t.currency)],
   ["Обеспечение заявки, %", (t) => t.bid_security_percent == null ? null : `${t.bid_security_percent}%`],
