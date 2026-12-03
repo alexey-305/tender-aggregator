@@ -193,6 +193,9 @@ async def create_member(
     if membership.role not in (AccountRole.OWNER, AccountRole.ADMIN):
         raise HTTPException(status_code=403, detail="Добавлять пользователей могут только владелец или администратор")
 
+    if membership.role == AccountRole.ADMIN and payload.role != "member":
+        raise HTTPException(status_code=403, detail="Администратор может создавать только участников с ролью «Сотрудник»")
+
     existing = await db.execute(select(User).where(User.email == payload.email))
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(status_code=409, detail="Пользователь с таким email уже существует")
@@ -200,9 +203,6 @@ async def create_member(
     user = User(email=payload.email, hashed_password=hash_password(payload.password), full_name=payload.full_name)
     db.add(user)
     await db.flush()
-
-    if membership.role == AccountRole.ADMIN and payload.role != "member":
-        raise HTTPException(status_code=403, detail="Администратор может создавать только участников с ролью «Сотрудник»")
 
     new_member = AccountMember(account_id=account.id, user_id=user.id, role=AccountRole(payload.role))
     db.add(new_member)
