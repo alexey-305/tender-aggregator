@@ -153,21 +153,21 @@ def _parse_dt(value: str | None) -> datetime | None:
 def _parse_date_only(value: str | None) -> datetime | None:
     if not value:
         return None
-    # формат "2026-11-17+04:00" — xs:date со смещением; datetime.fromisoformat
-    # не понимает "+04:00" без времени, добавляем T00:00:00 при необходимости.
-    # ВНИМАНИЕ: добавленное T00:00:00 — это ТОЛЬКО техническая "тара" для
-    # хранения в DateTime-колонке, а не реальное время из источника. Вызывающий
-    # код обязан сопровождать это значение флагом has_time=False (см.
-    # _parse_date_with_time_flag ниже) — то есть сам по себе результат этой
-    # функции НЕЛЬЗЯ показывать пользователю как время.
-    v = value
-    if "T" not in v:
-        for sep in ("+", "-"):
-            idx = v.rfind(sep)
-            if idx > 0:
-                v = v[:idx] + "T00:00:00" + v[idx:]
-                break
-    return _parse_dt(v)
+    # xs:date допускает как чистую дату YYYY-MM-DD, так и дату со смещением
+    # YYYY-MM-DD+04:00. Сначала отделяем фиксированную 10-символьную дату:
+    # поиск последнего '-' в исходной строке ошибочен — он находит дефис
+    # между месяцем и днём и ломает обычный формат YYYY-MM-DD.
+    import re
+
+    value = value.strip()
+    match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})(Z|[+-]\d{2}:\d{2})?", value)
+    if not match:
+        return None
+    date_part, offset = match.groups()
+    suffix = "+00:00" if offset == "Z" else (offset or "")
+    # Полночь здесь только техническое значение для DateTime-колонки.
+    # has_time=False не позволяет отображать её как фактическое время.
+    return _parse_dt(f"{date_part}T00:00:00{suffix}")
 
 
 def _parse_date_with_time_flag(value: str | None) -> tuple[datetime | None, bool]:
