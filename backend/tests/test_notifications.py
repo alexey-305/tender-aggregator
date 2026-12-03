@@ -51,34 +51,43 @@ def _protocol(tender_id, *, published_at) -> TenderProtocol:
 
 # --- compute_contract_deadline -------------------------------------------------
 
-
 def test_contract_deadline_is_none_without_published_protocol():
-    tender = _tender()
+    tender = _tender(law=TenderLaw.FZ_223, procedure_type=ProcedureType.ELECTRONIC_AUCTION)
     assert compute_contract_deadline(tender, None) is None
 
 
-def test_contract_deadline_is_two_days_for_regular_auction():
-    tender = _tender(procedure_type=ProcedureType.ELECTRONIC_AUCTION)
+@pytest.mark.parametrize(
+    "procedure_type",
+    [
+        ProcedureType.ELECTRONIC_AUCTION,
+        ProcedureType.OPEN_TENDER,
+        ProcedureType.REQUEST_FOR_QUOTATIONS,
+        ProcedureType.REQUEST_FOR_PROPOSALS,
+    ],
+)
+def test_223_competitive_contract_deadline_is_twenty_calendar_days(procedure_type):
+    tender = _tender(law=TenderLaw.FZ_223, procedure_type=procedure_type)
     published = datetime(2026, 12, 1, tzinfo=timezone.utc)
     protocol = _protocol(uuid.uuid4(), published_at=published)
-    assert compute_contract_deadline(tender, protocol) == date(2026, 12, 3)
+    assert compute_contract_deadline(tender, protocol) == date(2026, 12, 21)
 
 
-def test_contract_deadline_is_one_day_for_electronic_quotation_44fz():
-    tender = _tender(law=TenderLaw.FZ_44, procedure_type=ProcedureType.REQUEST_FOR_QUOTATIONS)
+def test_223_single_supplier_has_no_generic_contract_deadline():
+    tender = _tender(law=TenderLaw.FZ_223, procedure_type=ProcedureType.SINGLE_SUPPLIER)
     published = datetime(2026, 12, 1, tzinfo=timezone.utc)
     protocol = _protocol(uuid.uuid4(), published_at=published)
-    assert compute_contract_deadline(tender, protocol) == date(2026, 12, 2)
+    assert compute_contract_deadline(tender, protocol) is None
 
 
-def test_contract_deadline_is_two_days_for_223fz_quotation():
-    # Правило "+1 день" — только 44-ФЗ; для 223-ФЗ тот же способ закупки не
-    # даёт сокращённого срока (закон регулируется договором/положением о
-    # закупке, а не единым 44-ФЗ сроком).
-    tender = _tender(law=TenderLaw.FZ_223, procedure_type=ProcedureType.REQUEST_FOR_QUOTATIONS)
+@pytest.mark.parametrize(
+    "procedure_type",
+    [ProcedureType.ELECTRONIC_AUCTION, ProcedureType.REQUEST_FOR_QUOTATIONS],
+)
+def test_44fz_contract_deadline_requires_actual_contract_draft_publication(procedure_type):
+    tender = _tender(law=TenderLaw.FZ_44, procedure_type=procedure_type)
     published = datetime(2026, 12, 1, tzinfo=timezone.utc)
     protocol = _protocol(uuid.uuid4(), published_at=published)
-    assert compute_contract_deadline(tender, protocol) == date(2026, 12, 3)
+    assert compute_contract_deadline(tender, protocol) is None
 
 
 # --- build_digest ---------------------------------------------------------
@@ -232,12 +241,12 @@ async def test_won_without_protocol_is_honestly_excluded(db_session):
 
 
 @pytest.mark.asyncio
-async def test_won_with_published_protocol_is_included_with_computed_deadline(db_session):
+async def test_won_223_competitive_with_final_protocol_gets_legal_deadline(db_session):
     account = Account(name="Тест-уведомления-4")
     db_session.add(account)
     await db_session.flush()
 
-    tender = _tender(procedure_type=ProcedureType.ELECTRONIC_AUCTION)
+    tender = _tender(law=TenderLaw.FZ_223, procedure_type=ProcedureType.ELECTRONIC_AUCTION)
     db_session.add(tender)
     await db_session.flush()
 
@@ -250,7 +259,7 @@ async def test_won_with_published_protocol_is_included_with_computed_deadline(db
     items = await collect_reminders_for_account(db_session, account.id)
     assert len(items) == 1
     assert items[0].kind == "contract"
-    assert items[0].deadline == (published.date() + timedelta(days=2))
+    assert items[0].deadline == (published.date() + timedelta(days=20))
 
 
 @pytest.mark.asyncio
@@ -401,3 +410,21 @@ def test_contract_digest_mentions_223_fz_deadline_basis():
     _, body = build_digest([item])
     assert "21.12.2026" in body
     assert "ч. 15 ст. 3.2 223-ФЗ" in body
+
+
+
+@pytest.mark.asyncio
+async def test_won_44fz_without_contract_draft_timestamp_has_no_false_deadline(db_session):
+    account = Account(name="Тест 44-ФЗ без даты проекта")
+    db_session.add(account)
+    await db_session.flush()
+
+    tender = _tender(law=TenderLaw.FZ_44, procedure_type=ProcedureType.ELECTRONIC_AUCTION)
+    db_session.add(tender)
+    await db_session.flush()
+
+    db_session.add(_protocol(tender.id, published_at=datetime.now(timezone.utc) - timedelta(days=1)))
+    db_session.add(SavedTender(account_id=account.id, tender_id=tender.id, status=WorkboardStatus.WON))
+    await db_session.flush()
+
+    assert await collect_reminders_for_account(db_session, account.id) == []
