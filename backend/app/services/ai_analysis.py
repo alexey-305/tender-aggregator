@@ -76,7 +76,7 @@ REPORT_SYSTEM_PROMPT = """\
      "source_document_id": "<uuid документа>", "page_number": 2, "quote": "цитата"}
   ],
   "financial_conditions": [
-    {"type": "advance | bid_security | contract_security | independent_guarantee | payment_terms",
+    {"type": "advance | bid_security | contract_security | warranty_security | independent_guarantee | payment_terms",
      "text": "условие своими словами",
      "percent": 30.0,
      "amount": 10000.0,

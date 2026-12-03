@@ -607,15 +607,18 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
       </div>
     ),
 
-    // Протокол подведения итогов (построчно: комиссия + заявки) — честно
-    // обезличенный документ ЕИС (epProtocolEF2020Final): нет названия/ИНН
-    // участника, только номер заявки, цена и место. Заполняется отдельным
-    // проходом синхронизации (python -m app.sync eis --protocols), поэтому
-    // блок просто не показывается, пока протокол не подтянут.
-    protocol: protocols.length > 0 && (
+    // 44-ФЗ: протоколы подгружаются отдельным проходом sync --protocols.
+    // 223-ФЗ: протоколный коннектор пока не реализован; явно показываем это,
+    // чтобы пустой список не воспринимался как отсутствие итогового протокола.
+    protocol: (protocols.length > 0 || !isFz44) && (
       <div className="detail-section" key="protocol">
-        <SectionTitle>Протокол подведения итогов</SectionTitle>
-        {protocols.map((p) => (
+        <SectionTitle>Протоколы и результаты</SectionTitle>
+        {protocols.length === 0 && !isFz44 ? (
+          <p className="page__hint">
+            Протоколы и сведения о результатах закупок 223-ФЗ пока не загружаются из ЕИС.
+            Отсутствие записей здесь не означает, что протокол не опубликован.
+          </p>
+        ) : protocols.map((p) => (
           <div key={p.id} className="detail-protocol">
             <Row label="Номер протокола" value={p.protocol_number} />
             <Row label="Дата" value={formatDateTime(p.published_at)} />
