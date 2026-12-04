@@ -75,3 +75,37 @@ def test_profile_relevance_includes_structured_filter_evidence():
     assert result["score"] == 100
     assert any("ОКПД2" in reason for reason in result["reasons"])
     assert any("Национальный режим" in reason for reason in result["reasons"])
+
+
+
+def test_profile_relevance_does_not_claim_unverified_text_match():
+    tender = SimpleNamespace(
+        id="tender-unverified",
+        title="Поставка офисной мебели",
+        subject="Поставка столов и кресел",
+        description="",
+    )
+    result = build_profile_relevance(
+        [tender],
+        {"include_terms": ["насосное оборудование"]},
+        {},
+    )["tender-unverified"]
+    assert result["score"] == 0
+    assert "не подтверждено" in result["reasons"][0]
+
+
+def test_profile_relevance_explains_explicit_absence_of_security():
+    tender = SimpleNamespace(
+        id="tender-security-none",
+        title="Поставка",
+        subject="Поставка",
+        description="",
+        bid_security_required=False,
+    )
+    result = build_profile_relevance(
+        [tender],
+        {"bid_security": "none"},
+        {},
+    )["tender-security-none"]
+    assert result["score"] == 100
+    assert any("Обеспечение заявки: прямо не предусмотрено" in reason for reason in result["reasons"])
