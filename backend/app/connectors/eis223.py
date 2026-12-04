@@ -644,12 +644,24 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
         winners = applications
 
     final_price = winners[0].get("final_price") if len(winners) == 1 else None
-    supplier_inns = {
-        str((app.get("supplier") or {}).get("inn") or "").strip()
-        for app in applications
-        if isinstance(app.get("supplier"), dict) and (app.get("supplier") or {}).get("inn")
-    }
-    participants_count = len(supplier_inns) if supplier_inns else (len(applications) or None)
+    supplier_inns: set[str] = set()
+    identified_applications = 0
+    for app in applications:
+        supplier = app.get("supplier") or {}
+        if isinstance(supplier, dict):
+            supplier_main = supplier.get("mainInfo") if isinstance(supplier.get("mainInfo"), dict) else supplier
+            inn = str(supplier_main.get("inn") or "").strip()
+            if inn:
+                supplier_inns.add(inn)
+                identified_applications += 1
+    # Считаем уникальные организации, только если ИНН раскрыт по каждой
+    # заявке. Если часть заявок обезличена, сохраняем число строк заявок,
+    # не выдавая частичный список раскрытых ИНН за полное число участников.
+    participants_count = (
+        len(supplier_inns)
+        if applications and identified_applications == len(applications) and supplier_inns
+        else (len(applications) or None)
+    )
     cancellation_reason = _text(_child(data, "cancellationReason")) if is_cancellation else None
 
     return {
