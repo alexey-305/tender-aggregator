@@ -626,7 +626,10 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
             <Row label="Тип документа ЕИС" value={p.source_document_type} />
             <Row label="Код формы" value={p.source_type_code} />
             {p.protocol_type === "cancellation" && (
-              <Row label="Причина отмены" value={p.cancellation_reason || "Не указана в XML"} />
+              <>
+                <Row label="Дата отмены" value={formatDateTime(p.cancellation_date)} />
+                <Row label="Причина отмены" value={p.cancellation_reason || "Не указана в XML"} />
+              </>
             )}
 
             {p.attachments?.length > 0 && (
