@@ -174,22 +174,43 @@ async def collect_reminders_for_account(session: AsyncSession, account_id) -> li
             if deadline is not None and _deadline_is_upcoming(deadline, has_time, now):
                 items.append(ReminderItem(kind="auction", saved_tender_id=saved.id, tender=tender, deadline=deadline, deadline_has_time=has_time))
         elif saved.status == WorkboardStatus.WON:
-            final_protocol = next((p for p in (tender.protocols or []) if p.protocol_type == "final"), None)
-            contract_deadline = compute_contract_deadline(tender, final_protocol)
-            if contract_deadline is not None:
-                items.append(
-                    ReminderItem(
-                        kind="contract",
-                        saved_tender_id=saved.id,
-                        tender=tender,
-                        deadline=contract_deadline,
-                        deadline_has_time=False,
-                        deadline_note=(
-                            "ч. 15 ст. 3.2 223-ФЗ; обычный предельный срок, "
-                            "при одобрении или жалобе применяется специальное правило"
-                        ),
+            protocols = tender.protocols or []
+            final_protocols = [
+                p for p in protocols
+                if p.protocol_type == "final" and p.published_at is not None
+            ]
+            final_protocol = max(final_protocols, key=lambda p: p.published_at) if final_protocols else None
+            if final_protocol is not None:
+                # Отменённый итоговый протокол не создаёт обязанности
+                # подписывать контракт. Синхронизируем это правило с
+                # contractSigningInfo() в карточке закупки.
+                is_cancelled = any(
+                    p.protocol_type == "cancellation"
+                    and p.protocol_number
+                    and p.protocol_number == final_protocol.protocol_number
+                    and (
+                        p.published_at is None
+                        or p.published_at >= final_protocol.published_at
                     )
+                    for p in protocols
                 )
+                contract_deadline = (
+                    None if is_cancelled else compute_contract_deadline(tender, final_protocol)
+                )
+                if contract_deadline is not None:
+                    items.append(
+                        ReminderItem(
+                            kind="contract",
+                            saved_tender_id=saved.id,
+                            tender=tender,
+                            deadline=contract_deadline,
+                            deadline_has_time=False,
+                            deadline_note=(
+                                "ч. 15 ст. 3.2 223-ФЗ; обычный предельный срок, "
+                                "при одобрении или жалобе применяется специальное правило"
+                            ),
+                        )
+                    )
 
     return items
 
