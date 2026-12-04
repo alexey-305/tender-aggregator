@@ -215,3 +215,29 @@ def test_parse_real_public_eis_223_protocol_fixture():
     assert result["final_price"] == 124000
     assert result["attachments"][0]["file_name"] == "Протокол.PDF"
     assert result["attachments"][0]["url"].startswith("https://zakupki.gov.ru/223/filestore/")
+
+
+
+def test_parse_real_public_eis_223_paep_fixture():
+    fixture = Path(__file__).parent / "fixtures" / "223_protocol_paep_real.xml"
+    result = _parse_223_protocol_xml(fixture.read_bytes(), source_document_type="purchaseProtocolPAEP")
+
+    assert result["purchase_number"] == "32616495567"
+    assert result["protocol_number"] == "32616495567-01"
+    assert result["protocol_type"] == "paep"
+    assert result["applications"][0]["last_price"] == 562041
+    assert "6 340" in result["applications"][0]["raw_data"]["commodityAmount"]
+    assert result["lots"][0]["subject"] == "Поставка горюче-смазочных материалов"
+    assert result["attachments"][0]["url"].startswith("https://zakupki.gov.ru/223/filestore/")
+
+
+def test_parse_real_public_eis_223_cancellation_fixture():
+    fixture = Path(__file__).parent / "fixtures" / "223_protocol_cancellation_real.xml"
+    result = _parse_223_protocol_xml(fixture.read_bytes(), source_document_type="protocolCancellation")
+
+    assert result["purchase_number"] == "32616510615"
+    assert result["protocol_number"] == "32616510615-01"
+    assert result["protocol_type"] == "cancellation"
+    assert result["source_type_name"] == "Отмена: Итоговый протокол"
+    assert result["cancellation_reason"] == "Техническая ошибка"
+    assert result["attachments"][0]["url"].startswith("https://zakupki.gov.ru/223/filestore/")
