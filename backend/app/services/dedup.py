@@ -72,6 +72,7 @@ _WATCH_FIELD_LABELS = {
     "status": "статус закупки",
     "final_price": "цена контракта",
     "participants_count": "количество участников",
+    "winner_organization": "победитель закупки",
     "participant_requirements": "требования к участникам",
     "advantages": "преимущества",
     "payment_terms": "условия оплаты",
@@ -695,7 +696,23 @@ async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None
             setattr(protocol_row, key, value)
 
     if protocol_type != "cancellation":
+        old_winner_id = tender.winner_organization_id
         await _sync_protocol_participants(session, tender=tender, protocol=protocol)
+        if old_winner_id != tender.winner_organization_id:
+            old_winner = await session.get(Organization, old_winner_id) if old_winner_id else None
+            new_winner = (
+                await session.get(Organization, tender.winner_organization_id)
+                if tender.winner_organization_id else None
+            )
+            session.add(TenderChange(
+                tender_id=tender.id,
+                kind=ChangeKind.FIELD_UPDATED,
+                field_name="winner_organization",
+                old_value=old_winner.name if old_winner else None,
+                new_value=new_winner.name if new_winner else None,
+            ))
+            watch_changes.append(_WATCH_FIELD_LABELS["winner_organization"])
+            changed = True
 
     # Вложения протокола становятся обычными документами закупки и проходят
     # тот же конвейер извлечения текста/индексации, что и документы извещения.
