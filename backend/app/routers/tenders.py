@@ -503,6 +503,6 @@ async def list_tender_protocols(tender_id: uuid.UUID, db: AsyncSession = Depends
     result = await db.execute(
         select(TenderProtocol)
         .where(TenderProtocol.tender_id == tender_id)
-        .order_by(TenderProtocol.published_at.desc())
+        .order_by(TenderProtocol.published_at.desc().nullslast())
     )
     return result.scalars().all()
