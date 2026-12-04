@@ -59,7 +59,7 @@ Start-Sleep -Seconds 2
 Write-Host "4/7: Backend (uvicorn)..." -ForegroundColor Cyan
 Start-Process powershell -ArgumentList @(
     "-NoExit", "-Command",
-    "cd '$BackendDir'; if (Test-Path .venv\Scripts\Activate.ps1) { .venv\Scripts\Activate.ps1 }; alembic upgrade head; uvicorn app.main:app --reload"
+    "cd '$BackendDir'; if (Test-Path .venv\Scripts\Activate.ps1) { .venv\Scripts\Activate.ps1 }; alembic upgrade head; if (`$LASTEXITCODE -ne 0) { Write-Host 'Alembic failed; startup stopped.' -ForegroundColor Red; exit `$LASTEXITCODE }; python -m app.seed_sources; if (`$LASTEXITCODE -ne 0) { Write-Host 'Source seeding failed; startup stopped.' -ForegroundColor Red; exit `$LASTEXITCODE }; uvicorn app.main:app --reload"
 )
 Start-Sleep -Seconds 2
 
