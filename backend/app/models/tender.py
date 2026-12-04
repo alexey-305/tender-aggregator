@@ -291,6 +291,7 @@ class TenderProtocol(UUIDPrimaryKeyMixin, Base):
     source_type_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     source_type_name: Mapped[str | None] = mapped_column(String(512), nullable=True)
     cancellation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cancellation_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     attachments: Mapped[list | None] = mapped_column(JSON, nullable=True)
     lots: Mapped[list | None] = mapped_column(JSON, nullable=True)
     raw_data: Mapped[dict | None] = mapped_column(JSON, nullable=True)
