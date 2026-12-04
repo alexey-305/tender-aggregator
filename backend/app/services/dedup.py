@@ -479,8 +479,7 @@ async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[
 
                 if changed_labels:
                     added_lots.append(
-                        f"обновлена позиция {lot['lot_number']}: {
-.join(changed_labels)}"
+                        f"обновлена позиция {lot['lot_number']}: " + ", ".join(changed_labels)
                     )
             continue
         session.add(
