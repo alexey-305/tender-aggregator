@@ -10,6 +10,7 @@ from app.models import (
     Organization,
     ParticipantResult,
     Tender,
+    TenderChange,
     TenderDocument,
     TenderLaw,
     TenderParticipant,
@@ -189,6 +190,15 @@ async def test_apply_223_final_protocol_saves_supplier_participant_and_attachmen
     assert tender.winner_organization_id == supplier.id
     assert tender.final_price == 80
     assert tender.participants_count == 2
+    winner_change = (
+        await db_session.execute(
+            select(TenderChange).where(
+                TenderChange.tender_id == tender.id,
+                TenderChange.field_name == "winner_organization",
+            )
+        )
+    ).scalar_one()
+    assert winner_change.new_value == "ООО Поставщик"
 
     document = (
         await db_session.execute(
