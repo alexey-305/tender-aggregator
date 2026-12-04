@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 import uuid
 import zipfile
 import xml.etree.ElementTree as ET
