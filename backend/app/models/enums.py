@@ -7,6 +7,8 @@ class TenderLaw(str, enum.Enum):
     PP_615 = "615-ПП"
     COMMERCIAL = "коммерческая"
     SMALL_PURCHASE = "малая закупка"
+    PLAN = "план-график"
+    SALE = "торги по продаже"
 
 
 class ProcedureType(str, enum.Enum):
