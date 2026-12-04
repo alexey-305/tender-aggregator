@@ -551,7 +551,22 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
             {tender.lots.map((lot) => (
               <tr key={lot.id}>
                 <td>{lot.lot_number}</td>
-                <td>{lot.subject}</td>
+                <td>
+                  <div>{lot.subject}</div>
+                  {lot.items?.length > 0 && (
+                    <div className="detail-lot-items">
+                      {lot.items.map((item, index) => (
+                        <div className="detail-lot-items__item" key={item.guid || item.ordinal_number || index}>
+                          <span>{item.ordinal_number || index + 1}. {item.name || "Позиция"}</span>
+                          {item.okpd2 && <span>ОКПД2: {item.okpd2}</span>}
+                          {item.quantity != null && (
+                            <span>{item.quantity} {item.unit || ""}</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </td>
                 <td>{({ goods: "Товар", work: "Работа", service: "Услуга" })[lot.procurement_category] || "Не определено"}</td>
                 <td>{lot.okpd2 || "—"}</td>
                 <td>{lot.quantity ? `${lot.quantity} ${lot.unit || ""}` : "—"}</td>
