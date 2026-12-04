@@ -27,6 +27,7 @@ const PROCEDURE_TYPES = [
 
 function procedureTypesForLaws(laws = []) {
   const selected = new Set(laws);
+  if (selected.size > 0 && ![...selected].some((law) => ["44-ФЗ", "223-ФЗ", "615-ПП", "коммерческая", "малая закупка"].includes(law))) return [];
   if (selected.size === 1 && selected.has("44-ФЗ")) {
     return PROCEDURE_TYPES.filter((item) => !["запрос предложений", "иное"].includes(item.value));
   }
@@ -47,7 +48,7 @@ const EMPTY_FORM = {
   include_terms: "",
   exclude_terms: "",
   match_mode: "any",
-  laws: ["44-ФЗ", "223-ФЗ", "615-ПП", "коммерческая", "малая закупка"],
+  laws: ["44-ФЗ", "223-ФЗ", "615-ПП", "коммерческая", "малая закупка", "план-график", "торги по продаже"],
   procedure_types: [],
   regions: "",
   okpd2_codes: "",
@@ -288,7 +289,7 @@ export default function SearchTemplatesPage() {
       match_mode: filters.match_mode || "any",
       law: filters.law || "",
       region: filters.region || "",
-      laws: filters.laws || (filters.law ? [filters.law] : ["44-ФЗ", "223-ФЗ", "615-ПП", "коммерческая", "малая закупка"]),
+      laws: filters.laws || (filters.law ? [filters.law] : ["44-ФЗ", "223-ФЗ", "615-ПП", "коммерческая", "малая закупка", "план-график", "торги по продаже"]),
       procedure_types: filters.procedure_types || (filters.procedure_type ? [filters.procedure_type] : []),
       regions: (filters.regions || (filters.region ? [filters.region] : [])).join("\n"),
       okpd2_codes: (filters.okpd2_codes || (filters.okpd2 ? [filters.okpd2] : [])).join("\n"),
@@ -377,7 +378,7 @@ export default function SearchTemplatesPage() {
         </select>
         <div className="saved-key-form__field">
           <span>Тип закупки / закон</span>
-          {["44-ФЗ", "223-ФЗ", "615-ПП", "коммерческая", "малая закупка"].map((law) => (
+          {["44-ФЗ", "223-ФЗ", "615-ПП", "коммерческая", "малая закупка", "план-график", "торги по продаже"].map((law) => (
             <label key={law} className="saved-key-form__checkbox">
               <input
                 type="checkbox"
@@ -387,7 +388,7 @@ export default function SearchTemplatesPage() {
                   laws: e.target.checked ? [...prev.laws, law] : prev.laws.filter((v) => v !== law),
                 }))}
               />
-              {law}
+              {{ "план-график": "План-график", "торги по продаже": "Торги по продаже" }[law] || law}
             </label>
           ))}
         </div>
