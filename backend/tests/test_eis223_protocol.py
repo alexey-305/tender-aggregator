@@ -253,3 +253,23 @@ def test_parse_real_public_eis_223_cancellation_fixture():
     assert result["cancellation_reason"] == "Техническая ошибка"
     assert result["cancellation_date"].endswith("+04:00")
     assert result["attachments"][0]["url"].startswith("https://zakupki.gov.ru/223/filestore/")
+
+
+
+def test_parse_223_lot_allocation_document_without_assuming_purchase_protocol_schema():
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <ns2:protocolLotAllocation xmlns:ns2="http://zakupki.gov.ru/223fz/purchase/1">
+      <header><guid>lot-allocation-guid</guid></header>
+      <ns2:body><ns2:item><ns2:protocolLotAllocationData>
+        <ns2:purchaseInfo><ns2:purchaseNoticeNumber>32616500001</ns2:purchaseNoticeNumber></ns2:purchaseInfo>
+        <ns2:publicationDateTime>2026-10-27T10:00:00</ns2:publicationDateTime>
+        <ns2:allocationInfo><ns2:lotGuid>lot-1</ns2:lotGuid><ns2:lotNumber>1</ns2:lotNumber></ns2:allocationInfo>
+      </ns2:protocolLotAllocationData></ns2:item></ns2:body>
+    </ns2:protocolLotAllocation>
+    """.encode("utf-8")
+    result = _parse_223_protocol_xml(xml, source_document_type="protocolLotAllocation")
+
+    assert result["purchase_number"] == "32616500001"
+    assert result["protocol_type"] == "lot_allocation"
+    assert result["source_document_guid"] == "lot-allocation-guid"
+    assert result["raw_data"]["allocationInfo"]["lotGuid"] == "lot-1"
