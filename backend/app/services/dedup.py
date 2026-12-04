@@ -470,17 +470,7 @@ async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[
 
 
 async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None:
-    """
-    Применяет разобранный протокол подведения итогов (app.connectors.eis.
-    _parse_protocol_xml) к уже существующей закупке — находит Tender по
-    registry_number == protocol["purchase_number"] и honестно обновляет
-    только final_price/participants_count (это всё, что реально есть в
-    публичной версии протокола — без имён/ИНН победителя, см. комментарий
-    в _parse_protocol_xml). Протокол НЕ создаёт новую закупку — если
-    извещение ещё не синхронизировано, запись просто пропускается (и
-    сможет обновиться при следующем прогоне протоколов, раз сопоставление
-    идёт по purchase_number, а не по факту "создан ли уже Tender сейчас").
-    """
+    """Идемпотентно сохраняет протоколы 44-ФЗ/223-ФЗ и их приложения."""
     purchase_number = protocol.get("purchase_number")
     if not purchase_number:
         return None
@@ -490,9 +480,14 @@ async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None
     if tender is None:
         return None
 
+    protocol_type = protocol.get("protocol_type") or "final"
+    is_final = protocol.get("is_final") is True or protocol_type == "final" or "protocol_type" not in protocol
     changed = False
     watch_changes: list[str] = []
-    if protocol.get("final_price") is not None and tender.final_price != protocol["final_price"]:
+
+    # Промежуточные протоколы, PAEP и отмены не должны перезаписывать
+    # итоговую цену/количество участников закупки.
+    if is_final and protocol.get("final_price") is not None and tender.final_price != protocol["final_price"]:
         old_value = str(tender.final_price) if tender.final_price is not None else None
         tender.final_price = protocol["final_price"]
         session.add(TenderChange(
@@ -501,8 +496,10 @@ async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None
         ))
         watch_changes.append(_WATCH_FIELD_LABELS["final_price"])
         changed = True
+
     if (
-        protocol.get("participants_count") is not None
+        is_final
+        and protocol.get("participants_count") is not None
         and tender.participants_count != protocol["participants_count"]
     ):
         old_value = str(tender.participants_count) if tender.participants_count is not None else None
@@ -515,51 +512,63 @@ async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None
         watch_changes.append(_WATCH_FIELD_LABELS["participants_count"])
         changed = True
 
-    if changed:
-        await session.flush()
-
-    # Построчный протокол (состав комиссии + все заявки с местами/ценами) —
-    # отдельная строка TenderProtocol, по одной на (tender_id, protocol_type).
-    # Апсерт по этому ключу, чтобы повторный прогон --protocols не плодил
-    # дубликаты, а обновлял тот же протокол (например, если вышла новая
-    # версия документа).
-    protocol_type = "final"
-    existing = await session.execute(
-        select(TenderProtocol).where(
-            TenderProtocol.tender_id == tender.id, TenderProtocol.protocol_type == protocol_type
-        )
-    )
-    protocol_row = existing.scalar_one_or_none()
     protocol_date = _parse_protocol_dt(protocol.get("protocol_date"))
-    protocol_changed = False
+    source_guid = protocol.get("source_document_guid")
+    if source_guid:
+        existing_result = await session.execute(
+            select(TenderProtocol).where(
+                TenderProtocol.tender_id == tender.id,
+                TenderProtocol.source_document_guid == source_guid,
+            )
+        )
+    else:
+        existing_result = await session.execute(
+            select(TenderProtocol).where(
+                TenderProtocol.tender_id == tender.id,
+                TenderProtocol.protocol_type == protocol_type,
+                TenderProtocol.protocol_number == protocol.get("protocol_number"),
+            ).order_by(TenderProtocol.published_at.desc()).limit(1)
+        )
+    protocol_row = existing_result.scalar_one_or_none()
+
+    values = {
+        "protocol_type": protocol_type,
+        "protocol_number": protocol.get("protocol_number"),
+        "published_at": protocol_date,
+        "file_url": protocol.get("file_url") or (
+            (protocol.get("attachments") or [{}])[0].get("url")
+            if protocol.get("attachments") else None
+        ),
+        "source_document_type": protocol.get("source_document_type"),
+        "source_document_guid": source_guid,
+        "source_type_code": protocol.get("source_type_code"),
+        "source_type_name": protocol.get("source_type_name"),
+        "cancellation_reason": protocol.get("cancellation_reason"),
+        "attachments": protocol.get("attachments") or [],
+        "lots": protocol.get("lots") or [],
+        "raw_data": protocol.get("raw_data"),
+        "commission_members": protocol.get("commission_members") or [],
+        "applications": protocol.get("applications") or [],
+    }
+
     old_protocol_value = None
     if protocol_row is None:
-        protocol_changed = True
-        protocol_row = TenderProtocol(
-            tender_id=tender.id,
-            protocol_type=protocol_type,
-            protocol_number=protocol.get("protocol_number"),
-            published_at=protocol_date,
-            commission_members=protocol.get("commission_members") or [],
-            applications=protocol.get("applications") or [],
-        )
+        protocol_row = TenderProtocol(tender_id=tender.id, **values)
         session.add(protocol_row)
+        protocol_changed = True
     else:
-        new_commission = protocol.get("commission_members") or []
-        new_applications = protocol.get("applications") or []
-        protocol_changed = (
-            protocol_row.protocol_number != protocol.get("protocol_number")
-            or protocol_row.published_at != protocol_date
-            or protocol_row.commission_members != new_commission
-            or protocol_row.applications != new_applications
-        )
         old_protocol_value = protocol_row.protocol_number or (
             protocol_row.published_at.isoformat() if protocol_row.published_at else None
         )
-        protocol_row.protocol_number = protocol.get("protocol_number")
-        protocol_row.published_at = protocol_date
-        protocol_row.commission_members = new_commission
-        protocol_row.applications = new_applications
+        protocol_changed = any(getattr(protocol_row, key) != value for key, value in values.items())
+        for key, value in values.items():
+            setattr(protocol_row, key, value)
+
+    # Вложения протокола становятся обычными документами закупки и проходят
+    # тот же конвейер извлечения текста/индексации, что и документы извещения.
+    attachments = protocol.get("attachments") or []
+    if attachments:
+        await _sync_documents(session, tender_id=tender.id, documents=attachments)
 
     if protocol_changed:
         watch_changes.append(_WATCH_FIELD_LABELS["protocol"])
@@ -568,13 +577,16 @@ async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None
             kind=ChangeKind.FIELD_UPDATED,
             field_name="protocol",
             old_value=old_protocol_value,
-            new_value=protocol.get("protocol_number") or (protocol_date.isoformat() if protocol_date else "Протокол"),
+            new_value=protocol.get("protocol_number") or (
+                protocol_date.isoformat() if protocol_date else protocol_type
+            ),
         ))
 
     if watch_changes:
         await _notify_favorite_watchers(session, tender_id=tender.id, changed_items=watch_changes)
 
-    await session.flush()
+    if changed or protocol_changed or attachments:
+        await session.flush()
     return tender
 
 
