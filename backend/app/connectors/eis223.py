@@ -493,6 +493,16 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
             sign = "+" if total_offset >= 0 else "-"
             protocol_date += f"{sign}{abs(total_offset):02d}:00"
 
+    cancellation_date = _text(_child(data, "cancellationDate")) if is_cancellation else None
+    if cancellation_date and len(cancellation_date) > 10 and not any(
+        mark in cancellation_date[10:] for mark in ("+", "-", "Z")
+    ):
+        zone_offset = _protocol_int(_text(_child(data, "customer", "mainInfo", "timeZone", "offset")))
+        if zone_offset is not None and -12 <= zone_offset <= 12:
+            total_offset = 3 + zone_offset
+            sign = "+" if total_offset >= 0 else "-"
+            cancellation_date += f"{sign}{abs(total_offset):02d}:00"
+
     source_guid = (
         _text(_child(root, "header", "guid"))
         or _text(_child(data, "guid"))
@@ -632,6 +642,7 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
         "source_type_code": type_code,
         "source_type_name": (f"Отмена: {type_name}" if is_cancellation and type_name else type_name) or ("Протокол проведения закупки у единственного поставщика" if is_paep else root_name),
         "cancellation_reason": cancellation_reason,
+        "cancellation_date": cancellation_date,
         "attachments": attachments,
         "file_url": attachments[0]["url"] if attachments else None,
         "lots": lots,
