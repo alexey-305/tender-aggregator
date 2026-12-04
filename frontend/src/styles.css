@@ -1650,6 +1650,27 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
+.detail-lot-items {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+  padding-left: 9px;
+  border-left: 2px solid var(--border);
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.detail-lot-items__item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.detail-lot-items__item > span:first-child {
+  color: var(--text);
+  font-weight: 500;
+}
+
 .detail-lots tbody tr:last-child td {
   border-bottom: none;
 }
