@@ -313,6 +313,7 @@ class TenderProtocolOut(BaseModel):
     source_type_code: str | None = None
     source_type_name: str | None = None
     cancellation_reason: str | None = None
+    cancellation_date: datetime | None = None
     file_url: str | None = None
     attachments: list[dict] = []
     lots: list[dict] = []
