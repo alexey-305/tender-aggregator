@@ -1,78 +1,29 @@
 """
-Адаптер ЕИС для 223-ФЗ — ТОТ ЖЕ сервис/операция, что и у 44-ФЗ
-(getDocsIP/getDocsByOrgRegion, тот же токен EIS_TOKEN, тот же GOST-TLS
-транспорт), подтверждено вживую 2026-12-01 через реальный WSDL/XSD и реальный
-ответ сервера — НЕ скопировано по аналогии с 44-ФЗ вслепую. Расхождения с
-44-ФЗ, которых нет ни в одном из ранее написанных коннекторов и которые
-стоили отдельной проверки:
+Адаптер ЕИС для 223-ФЗ. Извещения и протоколы используют один интеграционный
+сервис getDocsByOrgRegion/getDocsIP и общий GOST-TLS транспорт с 44-ФЗ, но
+различаются documentType223 и XML-схемами.
 
-1. Запрос отличается только двумя полями selectionParams: subsystemType=RI223
-   (вместо PRIZ) и documentType223 (вместо documentType44) — остальная
-   структура конверта (orgRegion, periodInfo/exactDate, token в
-   soapenv:Header) идентична 44-ФЗ, подтверждено реальным
-   getDocsIP-ws-api.xsd (choice documentType44|documentType223 в одном и том
-   же selectionParams).
-2. У 223-ФЗ НЕТ единого кода типа документа для "любое извещение" — через
-   getNsi(nsiCode223=nsiDocumentTypes223) получен реальный справочник: один
-   общий код purchaseNotice ("иной способ") + 4 кода, ограниченных закупками
-   СРЕДИ СУБЪЕКТОВ МСП (*ESMBO). Остальные перечисленные в справочнике коды
-   помечены "(до 01.07.18)" — устаревший формат, не используются. Поэтому
-   list_tenders здесь делает НЕСКОЛЬКО запросов (по документу на subsystemType/
-   documentType223 из settings.eis_document_types_223), а не один, и
-   объединяет архивы — иначе часть закупок (например, обычный аукцион не
-   для СМП, если он публикуется под другим кодом) была бы молча потеряна.
-   Это зафиксированный, а не подразумеваемый выбор: если впоследствии
-   обнаружится ещё один актуальный код в справочнике — он добавляется в
-   EIS_DOCUMENT_TYPES_223, код extract/parse их не различает.
-3. Корень архивного XML-файла — <ns2:purchaseNotice> (namespace
-   http://zakupki.gov.ru/223fz/purchase/1), совсем другая схема, чем
-   epNotificationEF2020 у 44-ФЗ (purchase.xsd TFF-16.2, а не
-   getDocsIP-ws-api.xsd). Реальные подтверждённые поля (из образца, не из
-   документации): body/item/purchaseNoticeData/{registrationNumber, name,
-   customer/mainInfo/{fullName,shortName,inn,kpp,ogrn,region,okato},
-   purchaseMethodCode, purchaseCodeName, publicationDateTime, status,
-   attachments/document/{fileName,url}, applSubmisionStartDate,
-   electronicPlaceInfo/{name,url}, placingProcedure/summingupDateTime,
-   submissionCloseDateTime, lots/lot/lotData/{subject,currency/code,
-   initialSum,deliveryPlace/{region,address},lotItems/lotItem/{okpd2,okved2,
-   okei,qty},forSmallOrMiddle}}.
-4. submissionCloseDateTime и placingProcedure/summingupDateTime приходят
-   ГОТОВЫМ полным datetime (есть реальное время, не только дата) — в отличие
-   от 44-ФЗ, где procedure_date/results_date почти всегда давали только дату
-   (отсюда _parse_date_with_time_flag и честные has_time-флаги в eis.py).
-   Здесь has_time=True ставится напрямую, без эвристик.
-5. customer/mainInfo/region — готовое, человекочитаемое название региона
-   ("САРАТОВСКАЯ ОБЛАСТЬ") напрямую в данных, а не эвристика по адресу
-   (_guess_region в eis.py — нужна была только потому, что 44-ФЗ таким полем
-   не отдаёт).
-6. Честно НЕ реализовано/не подтверждено в этой версии: (а) значение
-   status='P' подтверждено только ОДНИМ реальным образцом — сопоставлено с
-   TenderStatus.PUBLISHED; остальные возможные коды статуса неизвестны, при
-   встрече логируются и сохраняются как TenderStatus.UNKNOWN, а не PUBLISHED,
-   см. _STATUS_MAP; (б) прямая ссылка на карточку закупки на ЭТП берётся из ns2:urlVSRZ;
-   ns2:urlEIS ведёт в приватный раздел личного кабинета ЕИС. Доступность
-   urlVSRZ на реальных карточках следует дополнительно проверить;
-   (в) bid_security_amount/contract_security_amount/ktru — не встретились в
-   образце, остаются None; (г) протоколы/результаты закупки 223-ФЗ
-   (purchaseProtocol*) — отдельная задача, этот коннектор их не запрашивает
-   и не разбирает (нужен ещё один живой подбор documentType223 через
-   getNsi — полный справочник RI223 с кодами протоколов был виден в одном
-   из прошлых ответов пользователя, но не сохранён на диск; потребуется
-   повторить живую проверку, а не гадать по памяти).
-7. Добавлено 2026-12-02 из того же образца (поля были, просто не читались
-   при первой версии): contact_email (ns2:contact/email — тот же элемент,
-   что уже даёт contact_person/contact_phone) и submission_start_date
-   (ns2:applSubmisionStartDate — прямой потомок purchaseNoticeData, дата без
-   времени).
-8. Сознательно НЕ реализовано: participant_requirements из
-   lots/lot/lotData/forSmallOrMiddle (реальный булев флаг "лот только для
-   СМП") — это было бы честным производным значением из реального поля, но
-   ни один коннектор проекта (включая eis.py для 44-ФЗ) не пишет в это поле,
-   потому что dedup.py._upsert делает безусловный setattr по всем ключам
-   defaults при КАЖДОМ ресинке (каждые 15 мин) — значение затирало бы любую
-   ручную правку аналитика в карточке закупки. Исправление этого поведения
-   dedup.py — отдельная задача, не относящаяся к 223-ФЗ, трогать её здесь не
-   стал.
+1. Для извещений используется subsystemType=RI223 и отдельный набор
+   documentType223 из settings.eis_document_types_223. Для каждого типа
+   выполняется отдельный запрос, архивы объединяются.
+2. XML извещения имеет корень purchaseNotice и разбирается
+   _parse_223_notification_xml. Даты, регион, заказчик, ЭТП, позиции и
+   структурированные поля не копируются из схемы 44-ФЗ.
+3. Для протоколов используется самостоятельный набор актуальных публичных
+   documentType223 из nsiDocumentTypes223, хранящийся в
+   settings.eis_document_types_223_protocols.
+4. fetch_protocols поддерживает реальные корни purchaseProtocol,
+   purchaseProtocolPAEP и protocolCancellation. Протоколы разбираются
+   _parse_223_protocol_xml; неизвестные поля сохраняются в raw_data,
+   криптографические подписи исключаются, приложения сохраняются отдельно.
+5. type/typeName внутри XML — код и название формы протокола, а не
+   documentType223 из справочника ЕИС. Они сохраняются раздельно.
+6. Протоколы, заявки, лоты, сведения о поставщиках, результаты рассмотрения
+   и ссылки на приложения передаются в общий сервис apply_protocol.
+   PAEP и отмены хранятся как отдельные события/форматы и не перезаписывают
+   итоговую цену закупки.
+7. Полный XML-набор для проверки парсера собран из публичных документов ЕИС
+   (260 purchaseProtocol, 35 purchaseProtocolPAEP и 5 protocolCancellation).
 """
 
 from __future__ import annotations
