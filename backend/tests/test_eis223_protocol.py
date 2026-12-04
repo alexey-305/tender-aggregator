@@ -344,7 +344,11 @@ async def test_sync_223_lot_items_persists_and_updates_nested_items(db_session):
         tender_id=tender.id,
         lots=[{
             "lot_number": "1",
-            "subject": "Поставка оборудования",
+            "subject": "Обновлённая поставка оборудования",
+            "nmck": 123456.78,
+            "okpd2": "28.13.14.110",
+            "quantity": 3,
+            "unit": "Штука",
             "items": updated_items,
         }],
     )
@@ -352,3 +356,17 @@ async def test_sync_223_lot_items_persists_and_updates_nested_items(db_session):
     await db_session.refresh(saved)
     assert len(saved.items) == 3
     assert saved.items[-1]["name"] == "Частотный преобразователь"
+    assert saved.subject == "Обновлённая поставка оборудования"
+    assert float(saved.nmck) == 123456.78
+    assert saved.okpd2 == "28.13.14.110"
+    assert float(saved.quantity) == 3
+    assert saved.unit == "Штука"
+    changed = (
+        await db_session.execute(
+            select(TenderChange).where(
+                TenderChange.tender_id == tender.id,
+                TenderChange.field_name == "lot_subject_updated",
+            )
+        )
+    ).scalar_one()
+    assert changed.new_value == "Обновлённая поставка оборудования"
