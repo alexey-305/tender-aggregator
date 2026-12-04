@@ -805,7 +805,13 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
               </a>
               <span className="detail-document__version">
                 v{doc.version_number || 1}{doc.is_current === false ? " · предыдущая версия" : " · актуальная"}
+                {doc.is_indexed ? " · текст извлечён" : doc.processing_error ? " · не обработан" : " · ожидает обработки"}
               </span>
+              {doc.processing_error && (
+                <span className="detail-document__processing-error" title={doc.processing_error}>
+                  {doc.processing_error}
+                </span>
+              )}
             </li>
           ))}
         </ul>
