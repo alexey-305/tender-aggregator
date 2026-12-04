@@ -402,3 +402,59 @@ async def test_opensearch_filters_are_applied_before_pagination(db_session, monk
     assert [row["id"] for row in second_body["items"]] == [str(second.id)]
     assert first_body["search_engine"] == "opensearch"
     assert first_body["search_limit_reached"] is False
+
+
+
+@pytest.mark.asyncio
+async def test_postgres_fallback_searches_title_description_and_customer(db_session, monkeypatch):
+    customer = Organization(inn="6450999000", name='ООО "Спецпоставка"')
+    db_session.add(customer)
+    await db_session.flush()
+    title_match = Tender(
+        registry_number="TEST-TSEARCH-FALLBACK-1",
+        title="Поставка уникального оборудования",
+        subject="Поставка изделий",
+        law=TenderLaw.FZ_44,
+    )
+    description_match = Tender(
+        registry_number="TEST-TSEARCH-FALLBACK-2",
+        title="Комплексное обслуживание",
+        subject="Комплексное обслуживание",
+        description="Техническое задание: гидравлический распределитель",
+        law=TenderLaw.FZ_44,
+    )
+    customer_match = Tender(
+        registry_number="TEST-TSEARCH-FALLBACK-3",
+        title="Поставка расходных материалов",
+        subject="Поставка расходных материалов",
+        law=TenderLaw.FZ_44,
+        customer_id=customer.id,
+    )
+    db_session.add_all([title_match, description_match, customer_match])
+    await db_session.flush()
+
+    async def unavailable_search(**kwargs):
+        raise tenders_router.IndexUnavailableError("test: OpenSearch unavailable")
+
+    monkeypatch.setattr(tenders_router, "search_tenders", unavailable_search)
+
+    async def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            by_title = await client.get("/api/tenders", params={"q": "уникального"})
+            by_description = await client.get("/api/tenders", params={"q": "гидравлический"})
+            by_customer = await client.get("/api/tenders", params={"q": "Спецпоставка"})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert by_title.status_code == 200
+    assert [row["id"] for row in by_title.json()["items"]] == [str(title_match.id)]
+    assert by_description.status_code == 200
+    assert [row["id"] for row in by_description.json()["items"]] == [str(description_match.id)]
+    assert by_customer.status_code == 200
+    assert [row["id"] for row in by_customer.json()["items"]] == [str(customer_match.id)]
+    assert by_title.json()["search_engine"] == "postgres"
