@@ -446,8 +446,20 @@ async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[
                     TenderLot.lot_number == lot["lot_number"],
                 )
             )).scalar_one_or_none()
-            if existing is not None and lot.get("procurement_category"):
-                existing.procurement_category = lot["procurement_category"]
+            if existing is not None:
+                if lot.get("procurement_category"):
+                    existing.procurement_category = lot["procurement_category"]
+                # Для 223-ФЗ один лот может включать несколько lotItems.
+                # Не теряем новые позиции при повторной синхронизации и
+                # фиксируем изменение состава, если заказчик обновил XML.
+                if lot.get("items") is not None and existing.items != lot["items"]:
+                    existing.items = lot["items"]
+                    session.add(TenderChange(
+                        tender_id=tender_id,
+                        kind=ChangeKind.FIELD_UPDATED,
+                        field_name="lot_items_updated",
+                        new_value=f"{lot['lot_number']}: обновлён состав позиций ({len(lot['items'])})",
+                    ))
             continue
         session.add(
             TenderLot(
@@ -460,6 +472,7 @@ async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[
                 ktru=lot.get("ktru"),
                 quantity=lot.get("quantity"),
                 unit=lot.get("unit"),
+                items=lot.get("items"),
             )
         )
         session.add(TenderChange(
