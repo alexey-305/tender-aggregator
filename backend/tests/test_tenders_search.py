@@ -21,7 +21,62 @@ from app.database import get_db
 from app.deps import get_optional_current_account_id
 from app.main import app
 from app.routers import tenders as tenders_router
-from app.models import Account, Organization, ProcedureType, Tender, TenderDocument, TenderFavorite, TenderLaw
+from app.models import Account, Organization, ProcedureType, Tender, TenderDocument, TenderFavorite, TenderLaw, TenderLot
+
+
+@pytest.mark.asyncio
+async def test_okpd2_filter_matches_second_nested_223_lot_item(db_session):
+    matching = Tender(
+        registry_number="TEST-TSEARCH-OKPD2-223-1",
+        title="Поставка оборудования",
+        subject="Поставка оборудования",
+        law=TenderLaw.FZ_223,
+    )
+    other = Tender(
+        registry_number="TEST-TSEARCH-OKPD2-223-2",
+        title="Поставка мебели",
+        subject="Поставка мебели",
+        law=TenderLaw.FZ_223,
+    )
+    db_session.add_all([matching, other])
+    await db_session.flush()
+    db_session.add_all([
+        TenderLot(
+            tender_id=matching.id,
+            lot_number="1",
+            subject="Поставка оборудования",
+            okpd2="31.01.11.110",
+            items=[
+                {"ordinal_number": "1", "name": "Стол", "okpd2": "31.01.11.110"},
+                {"ordinal_number": "2", "name": "Насос", "okpd2": "28.13.14.110"},
+            ],
+        ),
+        TenderLot(
+            tender_id=other.id,
+            lot_number="1",
+            subject="Поставка мебели",
+            okpd2="31.01.11.110",
+            items=[{"ordinal_number": "1", "name": "Стол", "okpd2": "31.01.11.110"}],
+        ),
+    ])
+    await db_session.commit()
+
+    async def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.get("/api/tenders", params={"okpd2": "28.13"})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert resp.status_code == 200
+    body = resp.json()
+    ids = {item["id"] for item in body["items"]}
+    assert str(matching.id) in ids
+    assert str(other.id) not in ids
 
 
 @pytest.mark.asyncio
