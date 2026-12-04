@@ -57,6 +57,19 @@ const SECTION_ICONS = {
 function contractSigningInfo(tender, protocols) {
   const protocol = protocols.find((item) => item.protocol_type === "final" && item.published_at);
   if (!protocol) return null;
+  const cancellation = protocols.find((item) =>
+    item.protocol_type === "cancellation"
+    && item.protocol_number
+    && item.protocol_number === protocol.protocol_number
+    && (
+      !item.published_at
+      || new Date(item.published_at).getTime() >= new Date(protocol.published_at).getTime()
+    )
+  );
+  if (cancellation) {
+    const cancelledAt = cancellation.cancellation_date || cancellation.published_at;
+    return `Итоговый протокол отменён${cancelledAt ? ` ${formatDateTime(cancelledAt)}` : ""}${cancellation.cancellation_reason ? `: ${cancellation.cancellation_reason}` : ""}. Срок подписания по отменённому протоколу не рассчитывается.`;
+  }
   if (tender.law === "44-ФЗ") {
     const participantPeriod = tender.procedure_type === "запрос котировок"
       ? "1 рабочий день"
