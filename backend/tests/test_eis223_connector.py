@@ -364,6 +364,37 @@ def test_parse_223_notification_xml_extracts_documents():
         assert doc["url"].startswith("https://zakupki.gov.ru/223/filestore/public/")
 
 
+def test_parse_223_lot_preserves_every_nested_lot_item():
+    second_item = """
+                                    <lotItem>
+                                        <guid>second-item-guid</guid>
+                                        <ordinalNumber>2</ordinalNumber>
+                                        <okpd2><code>26.20.40.112</code><name>Аккумуляторные батареи</name></okpd2>
+                                        <okved2><code>27.20</code><name>Производство батарей</name></okved2>
+                                        <okei><code>796</code><name>Штука</name></okei>
+                                        <qty>3.00000</qty>
+                                        <constraintNationalRegime>false</constraintNationalRegime>
+                                    </lotItem>
+    """
+    xml = _SAMPLE_NOTICE_223_XML.replace(
+        "                            </lotItems>",
+        second_item + "                            </lotItems>",
+        1,
+    )
+    card = _parse_223_notification_xml(xml.encode("utf-8"))
+
+    assert len(card.lots) == 1
+    items = card.lots[0]["items"]
+    assert len(items) == 2
+    assert items[0]["okpd2"] == "26.20.40.111"
+    assert items[0]["name"] == "Источники бесперебойного питания"
+    assert items[1]["guid"] == "second-item-guid"
+    assert items[1]["okpd2"] == "26.20.40.112"
+    assert items[1]["okved2"] == "27.20"
+    assert items[1]["quantity"] == 3.0
+    assert items[1]["raw_data"]["qty"] == "3.00000"
+
+
 def test_parse_223_notification_xml_extracts_lots():
     card = _parse_223_notification_xml(_SAMPLE_NOTICE_223_XML.encode("utf-8"))
 
