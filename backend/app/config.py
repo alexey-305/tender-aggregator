@@ -62,7 +62,6 @@ class Settings(BaseSettings):
         "purchaseProtocolSummingupZPESMBO",
         "purchaseProtocolRZOK",
         "purchaseProtocolRZ2AE94FZ",
-        "protocolLotAllocation",
         "purchaseProtocolEvasionZKESMBO",
         "purchaseProtocolVK",
         "purchaseProtocolZRPZZPESMBO",
