@@ -112,7 +112,7 @@ def build_profile_relevance(tenders: Iterable, filters: dict, document_matches: 
         okpd2_codes = [str(value) for value in _as_list(filters.get("okpd2_codes"))]
         if okpd2_codes:
             available_codes = [str(tender.okpd2 or "")]
-            for lot in (tender.lots or []):
+            for lot in (getattr(tender, "lots", None) or []):
                 if lot.okpd2:
                     available_codes.append(str(lot.okpd2))
                 for item in (lot.items or []):
