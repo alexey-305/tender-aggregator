@@ -40,7 +40,9 @@ from app.models import (
     NotificationChannel,
     Organization,
     OrganizationRole,
+    ParticipantResult,
     Tender,
+    TenderParticipant,
     TenderChange,
     TenderDocument,
     TenderLot,
@@ -469,6 +471,98 @@ async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[
     return added_lots
 
 
+
+async def _sync_protocol_participants(
+    session: AsyncSession, *, tender: Tender, protocol: dict
+) -> None:
+    """Создаёт подтверждённые связи поставщиков из раскрытых полей XML 223-ФЗ."""
+    for application in protocol.get("applications") or []:
+        supplier = application.get("supplier") or {}
+        if not isinstance(supplier, dict):
+            continue
+        supplier = supplier.get("mainInfo") if isinstance(supplier.get("mainInfo"), dict) else supplier
+        inn = str(supplier.get("inn") or "").strip()
+        name = str(supplier.get("name") or supplier.get("fullName") or supplier.get("shortName") or "").strip()
+        if not name or not (len(inn) in (10, 12) and inn.isdigit()):
+            # Не создаём организацию с выдуманным названием или неполным ИНН.
+            continue
+
+        organization_result = await session.execute(
+            select(Organization)
+            .where(Organization.inn == inn)
+            .order_by(Organization.created_at.asc())
+            .limit(1)
+        )
+        organization = organization_result.scalar_one_or_none()
+        if organization is None:
+            organization = Organization(
+                inn=inn,
+                name=name[:512],
+                full_name=str(supplier.get("fullName") or name)[:4000],
+                kpp=str(supplier.get("kpp") or "")[:9] or None,
+                ogrn=str(supplier.get("ogrn") or "")[:15] or None,
+                region=supplier.get("region"),
+                legal_address=supplier.get("address") or supplier.get("legalAddress"),
+                role=OrganizationRole.SUPPLIER,
+            )
+            session.add(organization)
+            await session.flush()
+        else:
+            if organization.role == OrganizationRole.CUSTOMER:
+                organization.role = OrganizationRole.BOTH
+            if not organization.kpp and supplier.get("kpp"):
+                organization.kpp = str(supplier["kpp"])[:9]
+            if not organization.ogrn and supplier.get("ogrn"):
+                organization.ogrn = str(supplier["ogrn"])[:15]
+            if not organization.full_name and supplier.get("fullName"):
+                organization.full_name = str(supplier["fullName"])[:4000]
+
+        is_winner = application.get("is_winner") is True or (
+            application.get("rating") == 1 and application.get("admitted") is True
+        )
+        if is_winner:
+            result = ParticipantResult.WON
+        elif application.get("admitted") is False:
+            result = ParticipantResult.DISQUALIFIED
+        elif protocol.get("is_final") and application.get("rating") is not None and application["rating"] > 1:
+            result = ParticipantResult.LOST
+        else:
+            result = ParticipantResult.PENDING
+
+        price = next(
+            (application.get(key) for key in ("final_price", "price", "last_price") if application.get(key) is not None),
+            None,
+        )
+        participant_result = await session.execute(
+            select(TenderParticipant)
+            .where(
+                TenderParticipant.tender_id == tender.id,
+                TenderParticipant.organization_id == organization.id,
+            )
+            .limit(1)
+        )
+        participant = participant_result.scalar_one_or_none()
+        if participant is None:
+            participant = TenderParticipant(
+                tender_id=tender.id,
+                organization_id=organization.id,
+                bid_price=price,
+                rank=application.get("rating"),
+                result=result,
+            )
+            session.add(participant)
+        else:
+            if price is not None:
+                participant.bid_price = price
+            if application.get("rating") is not None:
+                participant.rank = application["rating"]
+            if result != ParticipantResult.PENDING:
+                participant.result = result
+
+        if is_winner and tender.winner_organization_id != organization.id:
+            tender.winner_organization_id = organization.id
+
+
 async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None:
     """Идемпотентно сохраняет протоколы 44-ФЗ/223-ФЗ и их приложения."""
     purchase_number = protocol.get("purchase_number")
@@ -563,6 +657,9 @@ async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None
         protocol_changed = any(getattr(protocol_row, key) != value for key, value in values.items())
         for key, value in values.items():
             setattr(protocol_row, key, value)
+
+    if protocol_type != "cancellation":
+        await _sync_protocol_participants(session, tender=tender, protocol=protocol)
 
     # Вложения протокола становятся обычными документами закупки и проходят
     # тот же конвейер извлечения текста/индексации, что и документы извещения.
