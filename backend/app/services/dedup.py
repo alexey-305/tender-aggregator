@@ -333,8 +333,8 @@ async def upsert_tender_from_card(
         watch_changes.extend(f"добавлен документ: {name}" for name in added_documents)
 
     if card.lots:
-        added_lots = await _sync_lots(session, tender_id=tender.id, lots=card.lots)
-        watch_changes.extend(f"добавлена позиция: {name}" for name in added_lots)
+        lot_change_messages = await _sync_lots(session, tender_id=tender.id, lots=card.lots)
+        watch_changes.extend(lot_change_messages)
 
     if not created and watch_changes:
         await _notify_favorite_watchers(session, tender_id=tender.id, changed_items=watch_changes)
@@ -442,11 +442,31 @@ async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[
                 )
             )).scalar_one_or_none()
             if existing is not None:
-                if lot.get("procurement_category"):
-                    existing.procurement_category = lot["procurement_category"]
+                changed_labels: list[str] = []
+                for field, label in (
+                    ("subject", "предмет"),
+                    ("procurement_category", "категория"),
+                    ("nmck", "НМЦК"),
+                    ("okpd2", "ОКПД2"),
+                    ("ktru", "КТРУ"),
+                    ("quantity", "количество"),
+                    ("unit", "единица измерения"),
+                ):
+                    value = lot.get(field)
+                    if value is not None and getattr(existing, field) != value:
+                        old_value = getattr(existing, field)
+                        setattr(existing, field, value)
+                        session.add(TenderChange(
+                            tender_id=tender_id,
+                            kind=ChangeKind.FIELD_UPDATED,
+                            field_name=f"lot_{field}_updated",
+                            old_value=str(old_value) if old_value is not None else None,
+                            new_value=str(value),
+                        ))
+                        changed_labels.append(label)
+
                 # Для 223-ФЗ один лот может включать несколько lotItems.
-                # Не теряем новые позиции при повторной синхронизации и
-                # фиксируем изменение состава, если заказчик обновил XML.
+                # Обновляем полный состав и отражаем его в истории изменений.
                 if lot.get("items") is not None and existing.items != lot["items"]:
                     existing.items = lot["items"]
                     session.add(TenderChange(
@@ -455,6 +475,13 @@ async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[
                         field_name="lot_items_updated",
                         new_value=f"{lot['lot_number']}: обновлён состав позиций ({len(lot['items'])})",
                     ))
+                    changed_labels.append("состав товарных позиций")
+
+                if changed_labels:
+                    added_lots.append(
+                        f"обновлена позиция {lot['lot_number']}: {
+.join(changed_labels)}"
+                    )
             continue
         session.add(
             TenderLot(
@@ -477,7 +504,7 @@ async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[
             new_value=f"{lot['lot_number']}: {lot['subject']}",
         ))
         existing_numbers.add(lot["lot_number"])
-        added_lots.append(f"{lot['lot_number']}: {lot['subject']}")
+        added_lots.append(f"добавлена позиция {lot['lot_number']}: {lot['subject']}")
     return added_lots
 
 
