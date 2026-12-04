@@ -319,12 +319,10 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
     if isinstance(national_regimes, str):
         national_regimes = [national_regimes]
     if national_regimes:
-        from sqlalchemy import cast
-        from sqlalchemy import Text as SQLText
         stmt = stmt.where(
             Tender.national_regime_known.is_(True),
             or_(*[
-                cast(Tender.national_regime, SQLText).ilike(f'%"{value}"%')
+                cast(Tender.national_regime, Text).ilike(f'%"{value}"%')
                 for value in national_regimes
             ]),
         )
