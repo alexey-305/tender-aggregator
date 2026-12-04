@@ -240,4 +240,5 @@ def test_parse_real_public_eis_223_cancellation_fixture():
     assert result["protocol_type"] == "cancellation"
     assert result["source_type_name"] == "Отмена: Итоговый протокол"
     assert result["cancellation_reason"] == "Техническая ошибка"
+    assert result["cancellation_date"].endswith("+04:00")
     assert result["attachments"][0]["url"].startswith("https://zakupki.gov.ru/223/filestore/")
