@@ -28,7 +28,7 @@ function ConvertTo-PSLiteral([string]$Value) {
 
 function Start-ConsoleWindow([string]$Title, [string]$WorkingDirectory, [string]$Command) {
     $dir = ConvertTo-PSLiteral $WorkingDirectory
-    $script = "$Host.UI.RawUI.WindowTitle = $(ConvertTo-PSLiteral $Title); Set-Location -LiteralPath $dir; $Command"
+    $script = "`$Host.UI.RawUI.WindowTitle = $(ConvertTo-PSLiteral $Title); Set-Location -LiteralPath $dir; $Command"
     Start-Process -FilePath "powershell.exe" -ArgumentList @(
         "-NoExit", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", $script
     ) | Out-Null
