@@ -2473,3 +2473,12 @@ body {
 }
 .customer-analytics__history > div span:last-child { color: var(--muted); }
 .workspace-list__clear-filter { margin-left: auto; }
+
+
+.detail-document__processing-error {
+  display: block;
+  margin-top: 3px;
+  color: var(--color-danger, #b42318);
+  font-size: 12px;
+  line-height: 1.4;
+}
