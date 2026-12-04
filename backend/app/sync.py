@@ -192,11 +192,13 @@ async def sync_source(
 
 async def sync_protocols(code: str, *, since_date: date, until_date: date | None = None) -> None:
     """
-    Отдельный поток от sync_source: забирает протоколы подведения итогов
-    (сейчас только 44-ФЗ/электронный аукцион, см. eis.py:fetch_protocols) и
-    дозаполняет ими уже существующие закупки через apply_protocol. Не трогает
-    TenderSource.last_success_at/records_fetched_total — это дополняющий
-    проход, а не основная синхронизация.
+    Отдельный поток от sync_source: забирает протоколы 44-ФЗ или 223-ФЗ
+    (для 223-ФЗ — все настроенные публичные documentType223, включая PAEP
+    и отмены) и дозаполняет ими существующие закупки через apply_protocol.
+    Коннектор ПП РФ № 615 на текущем этапе загружает извещения, но отдельная
+    загрузка его протоколов ещё не включена. Проход не трогает
+    TenderSource.last_success_at/records_fetched_total — это дополнение,
+    а не основная синхронизация.
     """
     connector = get_connector(code)
     if not hasattr(connector, "fetch_protocols"):
