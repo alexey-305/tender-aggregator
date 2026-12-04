@@ -239,6 +239,18 @@ export default function TendersPage({ forceView, favoritesOnly = false }) {
         <FilterBar filters={filters} onChange={setFilters} view={view} onViewChange={setView} />
       )}
 
+      {filters.q && !usingMock && data.search_engine === "postgres" && (
+        <div className="page__hint">
+          Используется резервный поиск PostgreSQL: он ищет по текстовым полям и обработанным документам,
+          но не выполняет морфологическое ранжирование OpenSearch.
+        </div>
+      )}
+      {data.search_limit_reached && (
+        <div className="page__hint">
+          Найдено более 10 000 совпадений. Уточните запрос или фильтры: поиск ограничен первыми 10 000 результатами.
+        </div>
+      )}
+
       {workboardError && <div className="page__hint">{workboardError}</div>}
 
       {compareIds.size > 0 && (
