@@ -327,11 +327,9 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
             ]),
         )
     if filters.get("national_regime_none"):
-        from sqlalchemy import cast
-        from sqlalchemy import Text as SQLText
         stmt = stmt.where(
             Tender.national_regime_known.is_(True),
-            cast(Tender.national_regime, SQLText) == "[]",
+            cast(Tender.national_regime, Text) == "[]",
         )
 
     if filters.get("active_only"):
