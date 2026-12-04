@@ -295,16 +295,14 @@ class TenderProtocol(UUIDPrimaryKeyMixin, Base):
     lots: Mapped[list | None] = mapped_column(JSON, nullable=True)
     raw_data: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
-    # Состав комиссии и построчные заявки — подтверждено реальным протоколом
-    # epProtocolEF2020Final (44-ФЗ, электронный аукцион, 2026-11-25): участники
-    # в этом документе НЕ деанонимизированы (нет названия/ИНН организации —
-    # только номер заявки appNumber), поэтому их нельзя честно положить в
-    # TenderParticipant (там organization_id обязателен, а выдумывать
-    # организацию для анонимной заявки — запрещённый fake). Храним как есть,
-    # списком словарей, без утраты и без домысливания недостающих полей:
+    # Состав комиссии и построчные заявки сохраняются в JSON без потери
+    # исходных полей. В 44-ФЗ встречаются обезличенные заявки — их нельзя
+    # связывать с вымышленными организациями. В 223-ФЗ supplierInfo/ИНН
+    # иногда раскрыты; такие реальные организации отдельно связываются
+    # с TenderParticipant для аналитики конкурентов.
     # commission_members: [{last_name, first_name, middle_name, role_name, role_code}]
-    # applications: [{app_number, app_date, final_price, rating, admitted_by}]
-    #   admitted_by: [{member_number, admitted}] — решение каждого члена комиссии.
+    # applications: [{app_number, app_date, final_price, rating, admitted,
+    #                 supplier, winner_indication, raw_data}]
     commission_members: Mapped[list | None] = mapped_column(JSON, nullable=True)
     applications: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
