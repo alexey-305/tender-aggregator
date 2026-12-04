@@ -16,8 +16,9 @@ from app.models import (
     TenderLaw,
     TenderParticipant,
     TenderProtocol,
+    TenderLot,
 )
-from app.services.dedup import apply_protocol
+from app.services.dedup import apply_protocol, _sync_lots
 
 
 FINAL_PROTOCOL = """<?xml version="1.0" encoding="UTF-8"?>
@@ -294,3 +295,60 @@ def test_protocol_participant_count_is_unknown_when_some_applications_are_anonym
     # There are two application rows, but only one disclosed INN. Counting
     # rows as distinct suppliers would fabricate the number of participants.
     assert result["participants_count"] is None
+
+
+
+@pytest.mark.asyncio
+async def test_sync_223_lot_items_persists_and_updates_nested_items(db_session):
+    tender = Tender(
+        registry_number="32616599999",
+        title="Закупка с несколькими позициями",
+        subject="Закупка с несколькими позициями",
+        law=TenderLaw.FZ_223,
+    )
+    db_session.add(tender)
+    await db_session.flush()
+
+    initial_items = [
+        {"guid": "item-1", "ordinal_number": "1", "name": "Насос", "okpd2": "28.13.14.110", "raw_data": {"qty": "2"}},
+        {"guid": "item-2", "ordinal_number": "2", "name": "Электродвигатель", "okpd2": "27.11.24.000", "raw_data": {"qty": "1"}},
+    ]
+    await _sync_lots(
+        db_session,
+        tender_id=tender.id,
+        lots=[{
+            "lot_number": "1",
+            "subject": "Поставка оборудования",
+            "items": initial_items,
+        }],
+    )
+    await db_session.flush()
+
+    saved = (
+        await db_session.execute(
+            select(TenderLot).where(TenderLot.tender_id == tender.id, TenderLot.lot_number == "1")
+        )
+    ).scalar_one()
+    assert saved.items == initial_items
+    assert len(saved.items) == 2
+
+    updated_items = [*initial_items, {
+        "guid": "item-3",
+        "ordinal_number": "3",
+        "name": "Частотный преобразователь",
+        "okpd2": "27.11.50.120",
+        "raw_data": {"qty": "1"},
+    }]
+    await _sync_lots(
+        db_session,
+        tender_id=tender.id,
+        lots=[{
+            "lot_number": "1",
+            "subject": "Поставка оборудования",
+            "items": updated_items,
+        }],
+    )
+    await db_session.flush()
+    await db_session.refresh(saved)
+    assert len(saved.items) == 3
+    assert saved.items[-1]["name"] == "Частотный преобразователь"
