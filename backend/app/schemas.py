@@ -308,9 +308,15 @@ class TenderProtocolOut(BaseModel):
     protocol_type: str
     protocol_number: str | None = None
     published_at: datetime | None = None
-    # Список словарей как есть из app.connectors.eis._parse_protocol_xml —
-    # см. комментарий в app/models/tender.py:TenderProtocol про честную
-    # структуру (обезличенные заявки, без организации/ФИО победителя).
+    source_document_type: str | None = None
+    source_document_guid: str | None = None
+    source_type_code: str | None = None
+    source_type_name: str | None = None
+    cancellation_reason: str | None = None
+    file_url: str | None = None
+    attachments: list[dict] = []
+    lots: list[dict] = []
+    raw_data: dict | None = None
     commission_members: list[dict] = []
     applications: list[dict] = []
 
