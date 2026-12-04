@@ -492,18 +492,16 @@ async def list_tender_documents(tender_id: uuid.UUID, db: AsyncSession = Depends
 @router.get("/{tender_id}/protocols", response_model=list[TenderProtocolOut])
 async def list_tender_protocols(tender_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     """
-    Протоколы закупки (комиссия + построчные заявки) — см.
-    app.connectors.eis.fetch_protocols/_parse_protocol_xml и
-    app.services.dedup.apply_protocol. Заполняются отдельным проходом
-    (`python -m app.sync eis --protocols --since ...`), не основным sync —
-    пока только 44-ФЗ/электронный аукцион, документ epProtocolEF2020Final.
+    Протоколы закупки 44-ФЗ и 223-ФЗ, включая заявки, лоты, приложения
+    и события отмены. Данные 223-ФЗ сохраняют исходные коды/названия типов
+    и полный разобранный payload без криптографических подписей.
     """
     tender = await db.get(Tender, tender_id)
     if tender is None:
         raise HTTPException(status_code=404, detail="Тендер не найден")
 
     protocols = (
-        (await db.execute(select(TenderProtocol).where(TenderProtocol.tender_id == tender_id)))
+        (await db.execute(select(TenderProtocol).where(TenderProtocol.tender_id == tender_id).order_by(TenderProtocol.published_at.desc()))
         .scalars()
         .all()
     )
