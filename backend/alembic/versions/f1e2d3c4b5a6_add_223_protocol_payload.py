@@ -22,6 +22,7 @@ def upgrade() -> None:
     op.add_column("tender_protocols", sa.Column("source_type_code", sa.String(length=32), nullable=True))
     op.add_column("tender_protocols", sa.Column("source_type_name", sa.String(length=512), nullable=True))
     op.add_column("tender_protocols", sa.Column("cancellation_reason", sa.Text(), nullable=True))
+    op.add_column("tender_protocols", sa.Column("cancellation_date", sa.DateTime(timezone=True), nullable=True))
     op.add_column("tender_protocols", sa.Column("attachments", sa.JSON(), nullable=True))
     op.add_column("tender_protocols", sa.Column("lots", sa.JSON(), nullable=True))
     op.add_column("tender_protocols", sa.Column("raw_data", sa.JSON(), nullable=True))
@@ -36,7 +37,7 @@ def downgrade() -> None:
     op.drop_constraint("uq_tender_protocol_source_guid", "tender_protocols", type_="unique")
     for column in (
         "raw_data", "lots", "attachments", "cancellation_reason",
-        "source_type_name", "source_type_code", "source_document_guid",
+        "cancellation_date", "source_type_name", "source_type_code", "source_document_guid",
         "source_document_type",
     ):
         op.drop_column("tender_protocols", column)
