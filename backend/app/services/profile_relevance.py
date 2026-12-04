@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 import re
 
+from app.services.search_index import expand_search_term
+
 
 _WORD = re.compile(r"[\w-]+", re.UNICODE)
 
@@ -25,6 +27,10 @@ def _matches_words(text: str, term: str) -> bool:
         if not any(word.startswith(stem) or stem.startswith(word[:4]) for word in text_words):
             return False
     return True
+
+
+def _matches_profile_term(text: str, term: str) -> bool:
+    return any(_matches_words(text, variant) for variant in expand_search_term(term))
 
 
 def _as_terms(filters: dict) -> list[str]:
@@ -57,24 +63,28 @@ def build_profile_relevance(tenders: Iterable, filters: dict, document_matches: 
         description = (tender.description or "").casefold()
         docs = document_matches.get(str(tender.id), [])
         doc_terms = [str(item.get("matched_term") or "").casefold() for item in docs]
+        doc_snippets = [str(item.get("snippet") or "").casefold() for item in docs]
         scores: list[int] = []
         reasons: list[str] = []
         structural_count = 0
 
         for term in terms:
             needle = term.casefold()
-            if _matches_words(title, needle):
+            if _matches_profile_term(title, term):
                 scores.append(100)
                 reasons.append(f"«{term}» — название/предмет закупки")
-            elif _matches_words(description, needle):
+            elif _matches_profile_term(description, term):
                 scores.append(85)
                 reasons.append(f"«{term}» — описание закупки")
-            elif any(needle in value or value in needle for value in doc_terms if value):
+            elif any(_matches_profile_term(value, term) for value in doc_terms + doc_snippets if value):
                 scores.append(75)
                 reasons.append(f"«{term}» — приложенная документация")
             else:
-                scores.append(60)
-                reasons.append(f"«{term}» — полнотекстовое совпадение (словоформа/синоним)")
+                # Не приписываем совпадение, если в доступном тексте нет
+                # проверяемого свидетельства. Обязательные фильтры уже
+                # применены find_template_tenders и этим баллом не обходятся.
+                scores.append(0)
+                reasons.append(f"«{term}» — совпадение не подтверждено доступным фрагментом текста")
 
         def confirm(condition: bool, label: str) -> None:
             nonlocal structural_count
@@ -124,6 +134,17 @@ def build_profile_relevance(tenders: Iterable, filters: dict, document_matches: 
 
         if filters.get("sme_only") is not None:
             confirm(tender.sme_only is bool(filters["sme_only"]), "Ограничение по СМП совпадает")
+        for key, field, label in (
+            ("bid_security", "bid_security_required", "Обеспечение заявки"),
+            ("contract_security", "contract_security_required", "Обеспечение контракта"),
+            ("independent_guarantee", "independent_guarantee_required", "Независимая гарантия"),
+        ):
+            mode = filters.get(key, "any")
+            actual = getattr(tender, field, None)
+            if mode == "has":
+                confirm(actual is True, f"{label}: предусмотрено")
+            elif mode == "none":
+                confirm(actual is False, f"{label}: прямо не предусмотрено")
         if filters.get("sme_participation_modes"):
             modes = set(_as_list(filters["sme_participation_modes"]))
             mode = getattr(tender, "sme_participation_mode", None)
