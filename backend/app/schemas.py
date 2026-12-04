@@ -172,6 +172,7 @@ class TenderDocumentOut(BaseModel):
     source_file_size: int | None = None
     source_document_date: str | None = None
     source_description: str | None = None
+    processing_error: str | None = None
 
 
 class TenderLotOut(BaseModel):
