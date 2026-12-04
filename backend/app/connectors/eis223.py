@@ -297,35 +297,68 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
             lot_okpd2 = None
             lot_qty = None
             lot_unit = None
+            parsed_items: list[dict] = []
             lot_items = _child(lot_data, "lotItems")
             if lot_items is not None:
                 item_rows = [c for c in lot_items if _local(c.tag) == "lotItem"]
-                first_item = item_rows[0] if item_rows else None
-                if first_item is not None:
-                    lot_okpd2 = _text(_child(first_item, "okpd2", "code"))
-                    lot_qty = _parse_float(_text(_child(first_item, "qty")))
-                    lot_unit = _text(_child(first_item, "okei", "name"))
-                    if okpd2_first is None:
-                        okpd2_first = lot_okpd2
-                for item_row in item_rows:
+                for item_idx, item_row in enumerate(item_rows, start=1):
+                    okpd2_elem = _child(item_row, "okpd2")
+                    okved2_elem = _child(item_row, "okved2")
+                    okei_elem = _child(item_row, "okei")
+                    item_okpd2 = _text(_child(okpd2_elem, "code"))
+                    item_okpd2_name = _text(_child(okpd2_elem, "name"))
+                    item_okved2 = _text(_child(okved2_elem, "code"))
+                    item_okved2_name = _text(_child(okved2_elem, "name"))
+                    item_qty = _parse_float(_text(_child(item_row, "qty")))
+                    item_unit_code = _text(_child(okei_elem, "code"))
+                    item_unit = _text(_child(okei_elem, "name"))
+                    if item_idx == 1:
+                        lot_okpd2 = item_okpd2
+                        lot_qty = item_qty
+                        lot_unit = item_unit
+                    if okpd2_first is None and item_okpd2:
+                        okpd2_first = item_okpd2
+
+                    item_regime = {}
                     for source_tag, code in (
                         ("prohibitionNationalRegime", "prohibition"),
                         ("constraintNationalRegime", "restriction"),
                         ("exceptionNationalRegime", "exception"),
                     ):
-                        if _parse_bool(_text(_child(item_row, source_tag))) is True:
+                        flag = _parse_bool(_text(_child(item_row, source_tag)))
+                        if flag is True:
                             national_regime.add(code)
+                        if flag is not None:
+                            item_regime[code] = flag
+
+                    # raw_data сохраняет и те элементы XML lotItem, для
+                    # которых пока нет отдельных типизированных колонок.
+                    parsed_items.append({
+                        "guid": _text(_child(item_row, "guid")),
+                        "ordinal_number": _text(_child(item_row, "ordinalNumber")) or str(item_idx),
+                        "name": item_okpd2_name or subject,
+                        "okpd2": item_okpd2,
+                        "okpd2_name": item_okpd2_name,
+                        "okved2": item_okved2,
+                        "okved2_name": item_okved2_name,
+                        "quantity": item_qty,
+                        "unit_code": item_unit_code,
+                        "unit": item_unit,
+                        "national_regime": item_regime,
+                        "raw_data": _xml_to_json(item_row),
+                    })
 
             lots.append({
                 "lot_number": ordinal,
                 "subject": subject,
                 "procurement_category": _classify_procurement_category(subject),
-        "procurement_direction": _classify_procurement_direction(subject),
+                "procurement_direction": _classify_procurement_direction(subject),
                 "nmck": initial_sum,
                 "okpd2": lot_okpd2,
                 "ktru": None,
                 "quantity": lot_qty,
                 "unit": lot_unit,
+                "items": parsed_items,
             })
 
     data_dict = {
