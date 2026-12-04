@@ -289,8 +289,23 @@ async def test_okpd2_filter_matches_lot_items(db_session):
     matching = await _make_tender(db_session, registry_number="TEST-KEYS-LOT-01", okpd2=None)
     other = await _make_tender(db_session, registry_number="TEST-KEYS-LOT-02", okpd2=None)
     db_session.add_all([
-        TenderLot(tender_id=matching.id, lot_number="1", subject="Насос", okpd2="28.13.14.110"),
-        TenderLot(tender_id=other.id, lot_number="1", subject="Стол", okpd2="31.01.11.110"),
+        TenderLot(
+            tender_id=matching.id,
+            lot_number="1",
+            subject="Поставка оборудования",
+            okpd2="31.01.11.110",
+            items=[
+                {"ordinal_number": "1", "name": "Стол", "okpd2": "31.01.11.110"},
+                {"ordinal_number": "2", "name": "Насос", "okpd2": "28.13.14.110"},
+            ],
+        ),
+        TenderLot(
+            tender_id=other.id,
+            lot_number="1",
+            subject="Стол",
+            okpd2="31.01.11.110",
+            items=[{"ordinal_number": "1", "name": "Стол", "okpd2": "31.01.11.110"}],
+        ),
     ])
     await db_session.commit()
 
