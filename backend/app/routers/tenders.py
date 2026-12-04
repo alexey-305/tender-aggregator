@@ -312,14 +312,24 @@ async def list_tenders(
         stmt = stmt.where(active_condition)
         count_stmt = count_stmt.where(active_condition)
 
+    search_limit_reached = bool(search_result and search_result.get("limit_reached"))
     if opensearch_ids is not None:
-        # OpenSearch уже вернул нужную страницу с учётом релевантности и total
-        # по всей выборке — Postgres здесь используется только чтобы догрузить
-        # полные записи по уже отобранным id, без повторных offset/limit.
-        total = search_result["total"]
+        # OpenSearch задаёт порядок релевантности, но все структурные фильтры
+        # применяются в PostgreSQL. Считаем уже отфильтрованную выборку и только
+        # после этого делаем offset/limit, иначе страницы были неполными.
+        total = (await db.execute(count_stmt)).scalar_one()
+        if opensearch_ids:
+            ranked_ids = [uuid.UUID(value) for value in opensearch_ids]
+            relevance_order = case(
+                {tender_id: position for position, tender_id in enumerate(ranked_ids)},
+                value=Tender.id,
+            )
+            stmt = stmt.order_by(relevance_order)
+        else:
+            stmt = stmt.order_by(Tender.id)
+        stmt = stmt.offset((page - 1) * page_size).limit(page_size)
         result = await db.execute(stmt)
-        by_id = {str(t.id): t for t in result.scalars().all()}
-        items = [by_id[i] for i in opensearch_ids if i in by_id]
+        items = result.scalars().all()
     else:
         total = (await db.execute(count_stmt)).scalar_one()
         stmt = stmt.order_by(is_closed_or_expired.asc(), Tender.submission_end_date.asc().nulls_last())
@@ -348,6 +358,7 @@ async def list_tenders(
         page=page,
         page_size=page_size,
         search_engine=search_engine,
+        search_limit_reached=search_limit_reached,
         document_snippets=document_snippets,
         document_matches=document_matches,
     )
