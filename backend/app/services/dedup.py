@@ -24,6 +24,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -473,6 +474,14 @@ async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[
 
 
 
+def _organization_text(value) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
 async def _sync_protocol_participants(
     session: AsyncSession, *, tender: Tender, protocol: dict
 ) -> None:
@@ -536,10 +545,10 @@ async def _sync_protocol_participants(
                 inn=inn,
                 name=str(supplier.get("name") or supplier.get("fullName") or supplier.get("shortName"))[:512],
                 full_name=str(supplier.get("fullName") or supplier.get("name") or "")[:4000] or None,
-                kpp=str(supplier.get("kpp") or "")[:9] or None,
-                ogrn=str(supplier.get("ogrn") or "")[:15] or None,
-                region=supplier.get("region"),
-                legal_address=supplier.get("address") or supplier.get("legalAddress"),
+                kpp=(_organization_text(supplier.get("kpp")) or "")[:9] or None,
+                ogrn=(_organization_text(supplier.get("ogrn")) or "")[:15] or None,
+                region=(_organization_text(supplier.get("region")) or "")[:128] or None,
+                legal_address=_organization_text(supplier.get("address") or supplier.get("legalAddress")),
                 role=OrganizationRole.SUPPLIER,
             )
             session.add(organization)
@@ -548,9 +557,9 @@ async def _sync_protocol_participants(
             if organization.role == OrganizationRole.CUSTOMER:
                 organization.role = OrganizationRole.BOTH
             if not organization.kpp and supplier.get("kpp"):
-                organization.kpp = str(supplier["kpp"])[:9]
+                organization.kpp = _organization_text(supplier["kpp"])[:9]
             if not organization.ogrn and supplier.get("ogrn"):
-                organization.ogrn = str(supplier["ogrn"])[:15]
+                organization.ogrn = _organization_text(supplier["ogrn"])[:15]
             if not organization.full_name and supplier.get("fullName"):
                 organization.full_name = str(supplier["fullName"])[:4000]
 
