@@ -635,9 +635,13 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
                 <ul className="detail-documents">
                   {p.attachments.map((file, i) => (
                     <li key={file.content_uid || file.url || i}>
-                      <a href={file.url} target="_blank" rel="noreferrer">
-                        {file.file_name || file.doc_kind_name || "Открыть документ"}
-                      </a>
+                      {file.url ? (
+                        <a href={file.url} target="_blank" rel="noreferrer">
+                          {file.file_name || file.doc_kind_name || "Открыть документ"}
+                        </a>
+                      ) : (
+                        <span>{file.file_name || file.doc_kind_name || "Документ без ссылки"}</span>
+                      )}
                       {file.doc_kind_name && <span className="detail-document__version">{file.doc_kind_name}</span>}
                     </li>
                   ))}
