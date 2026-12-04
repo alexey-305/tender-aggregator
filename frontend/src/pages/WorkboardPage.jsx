@@ -11,8 +11,12 @@ export default function WorkboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const enabledStatuses = me?.account?.enabled_quick_statuses?.length
-    ? me.account.enabled_quick_statuses
+  // Пустой массив — осознанный выбор пользователя «не показывать ни
+  // одного статуса», а не отсутствие настройки. Fallback нужен только для
+  // старых/неполных ответов API, где поле ещё не передано.
+  const configuredStatuses = me?.account?.enabled_quick_statuses;
+  const enabledStatuses = Array.isArray(configuredStatuses)
+    ? configuredStatuses
     : STATUS_ORDER;
 
   const load = () => {
