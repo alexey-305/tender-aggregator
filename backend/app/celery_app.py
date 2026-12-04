@@ -44,7 +44,7 @@ celery_app.conf.update(
         # благодаря GUID исходного документа.
         "sync-223-protocols-daily": {
             "task": "app.tasks.sync_223_protocols_task",
-            "schedule": crontab(hour=6, minute=0),
+            "schedule": crontab(hour=6, minute=30),
         },
         "run-search-template-monitoring-every-15-minutes": {
             "task": "app.tasks.run_search_template_monitoring_task",
