@@ -517,8 +517,9 @@ async def _sync_protocol_participants(
             if not organization.full_name and supplier.get("fullName"):
                 organization.full_name = str(supplier["fullName"])[:4000]
 
-        is_winner = application.get("is_winner") is True or (
-            application.get("rating") == 1 and application.get("admitted") is True
+        is_winner = protocol.get("is_final") is True and (
+            application.get("is_winner") is True
+            or (application.get("rating") == 1 and application.get("admitted") is True)
         )
         if is_winner:
             result = ParticipantResult.WON
