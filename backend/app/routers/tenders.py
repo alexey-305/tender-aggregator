@@ -225,18 +225,23 @@ async def list_tenders(
         stmt = stmt.where(Tender.id.in_(ids))
         count_stmt = count_stmt.where(Tender.id.in_(ids))
     elif q:
-        # ILIKE-откат без OpenSearch и раньше искал только по subject, честно
-        # игнорируя текст вложений (поле появилось только сейчас). Это ОТКАТ,
-        # а не полноценный полнотекстовый поиск (ILIKE не умеет в морфологию,
-        # ранжирование и подсветку — см. search_engine в ответе), но сам факт
-        # "слово есть в приложенном файле" теперь находится и здесь, не только
-        # через OpenSearch, через EXISTS по TenderDocument.extracted_text —
-        # не JOIN, чтобы не плодить дубликаты строк тендера при нескольких
-        # подходящих документах.
+        # Честный упрощённый fallback: ILIKE без морфологии и ранжирования,
+        # но поиск должен охватывать основные текстовые поля закупки и
+        # текущие обработанные вложения, а не только subject.
         document_match = select(TenderDocument.tender_id).where(
-            TenderDocument.extracted_text.ilike(f"%{q}%")
+            TenderDocument.is_indexed.is_(True),
+            TenderDocument.is_current.is_(True),
+            TenderDocument.extracted_text.ilike(f"%{q}%"),
         )
-        condition = or_(Tender.subject.ilike(f"%{q}%"), Tender.id.in_(document_match))
+        customer_match = select(Organization.id).where(Organization.name.ilike(f"%{q}%"))
+        pattern = f"%{q}%"
+        condition = or_(
+            Tender.title.ilike(pattern),
+            Tender.subject.ilike(pattern),
+            Tender.description.ilike(pattern),
+            Tender.id.in_(document_match),
+            Tender.customer_id.in_(customer_match),
+        )
         stmt = stmt.where(condition)
         count_stmt = count_stmt.where(condition)
     if law:
