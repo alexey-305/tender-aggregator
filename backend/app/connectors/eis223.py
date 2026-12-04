@@ -449,6 +449,7 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
         "purchaseProtocol": "purchaseProtocolData",
         "purchaseProtocolPAEP": "purchaseProtocolPAEPData",
         "protocolCancellation": "protocolCancellationData",
+        "protocolLotAllocation": "protocolLotAllocationData",
     }
     data_name = data_names.get(root_name)
     if data_name is None:
@@ -457,6 +458,16 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
     body = _child(root, "body")
     item = next((node for node in body or [] if _local(node.tag) == "item"), None)
     data = _child(item, data_name)
+    if data is None and root_name == "protocolLotAllocation":
+        # В справочнике ЕИС это отдельный публичный документ о выделении лотов.
+        # Его XSD отличается от purchaseProtocol; не предполагаем точное имя
+        # внутреннего элемента, а сохраняем фактический Data-блок целиком.
+        data = next(
+            (node for node in item or [] if _local(node.tag).lower().endswith("data")),
+            None,
+        )
+        if data is None and item is not None and len(item) == 1:
+            data = item[0]
     if data is None:
         raise ConnectorError(f"В XML {root_name} не найден {data_name}")
 
@@ -467,6 +478,7 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
 
     is_cancellation = root_name == "protocolCancellation"
     is_paep = root_name == "purchaseProtocolPAEP"
+    is_lot_allocation = root_name == "protocolLotAllocation"
     protocol_info = _child(data, "protocolInfo") if is_cancellation else None
 
     protocol_number = (
@@ -480,6 +492,8 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
     )
     if is_cancellation:
         protocol_type = "cancellation"
+    elif is_lot_allocation:
+        protocol_type = "lot_allocation"
     elif type_name and any(word in type_name.casefold() for word in ("итог", "подведен", "подведён")):
         protocol_type = "final"
     elif is_paep:
@@ -654,7 +668,14 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
         "source_document_type": source_document_type,
         "source_document_guid": source_guid,
         "source_type_code": type_code,
-        "source_type_name": (f"Отмена: {type_name}" if is_cancellation and type_name else type_name) or ("Протокол проведения закупки у единственного поставщика" if is_paep else root_name),
+        "source_type_name": (
+            f"Отмена: {type_name}" if is_cancellation and type_name
+            else type_name
+        ) or (
+            "Протокол проведения закупки у единственного поставщика" if is_paep
+            else "Сведения о выделении лотов в отдельный протокол" if is_lot_allocation
+            else root_name
+        ),
         "cancellation_reason": cancellation_reason,
         "cancellation_date": cancellation_date,
         "attachments": attachments,
