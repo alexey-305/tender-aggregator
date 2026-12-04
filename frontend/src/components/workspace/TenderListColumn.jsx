@@ -105,7 +105,7 @@ export default function TenderListColumn({
           <input
             className="workspace-list__search"
             type="text"
-            placeholder="Поиск по предмету закупки…"
+            placeholder="Поиск по закупке и тексту документов…"
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
@@ -120,6 +120,17 @@ export default function TenderListColumn({
         </>
       )}
 
+      {q && data.search_engine === "postgres" && (
+        <div className="page__hint">
+          Используется резервный поиск PostgreSQL: он ищет по текстовым полям и обработанным документам,
+          но не выполняет морфологическое ранжирование OpenSearch.
+        </div>
+      )}
+      {data.search_limit_reached && (
+        <div className="page__hint">
+          Найдено более 10 000 совпадений. Уточните запрос или фильтры: поиск ограничен первыми 10 000 результатами.
+        </div>
+      )}
       {error && <div className="page__hint">{error}</div>}
 
       {loading ? (
