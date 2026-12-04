@@ -50,6 +50,34 @@ services:
     volumes:
       - ./backend:/app
 
+  celery_worker:
+    build: ./backend
+    container_name: tender_celery_worker
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    command: celery -A app.celery_app.celery_app worker --loglevel=INFO
+    depends_on:
+      - postgres
+      - opensearch
+      - redis
+    volumes:
+      - ./backend:/app
+
+  celery_beat:
+    build: ./backend
+    container_name: tender_celery_beat
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    command: celery -A app.celery_app.celery_app beat --loglevel=INFO
+    depends_on:
+      - postgres
+      - opensearch
+      - redis
+    volumes:
+      - ./backend:/app
+
 volumes:
   postgres_data:
   opensearch_data:
