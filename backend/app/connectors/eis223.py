@@ -543,10 +543,13 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
                 lot_elem = lot_block
             lot_raw = _xml_to_json(lot_elem) or {}
             currency = _text(_child(lot_elem, "currency", "code"))
+            lot_guid = _text(_child(lot_elem, "guid"))
+            lot_ordinal = _text(_child(lot_elem, "ordinalNumber"))
+            lot_subject = _text(_child(lot_elem, "subject"))
             lot_item = {
-                "guid": _text(_child(lot_elem, "guid")),
-                "ordinal_number": _text(_child(lot_elem, "ordinalNumber")),
-                "subject": _text(_child(lot_elem, "subject")),
+                "guid": lot_guid,
+                "ordinal_number": lot_ordinal,
+                "subject": lot_subject,
                 "initial_sum": _parse_float(_text(_child(lot_elem, "initialSum"))),
                 "currency": currency,
                 "lot_parameters": _xml_to_json(_child(lot_block, "lotParameters")),
@@ -572,6 +575,9 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
                     or _text(_child(app_elem, "lastPrice"))
                 )
                 app_data = {
+                    "lot_guid": lot_guid,
+                    "lot_number": lot_ordinal,
+                    "lot_subject": lot_subject,
                     "app_number": _text(_child(app_elem, "applicationNumber")),
                     "app_date": _text(_child(app_elem, "applicationDate")),
                     "final_price": _parse_float(price_raw),
