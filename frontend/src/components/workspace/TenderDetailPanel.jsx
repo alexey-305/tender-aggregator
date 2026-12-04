@@ -681,7 +681,8 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
                   <table className="detail-protocol__applications">
                     <thead>
                       <tr>
-                        <th>Место</th>
+                        <th>Рейтинг</th>
+                        <th>Лот</th>
                         <th>№ заявки</th>
                         <th>Участник</th>
                         <th>Подана</th>
@@ -713,6 +714,7 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
                               className={a.is_winner === true || a.rating === 1 ? "detail-protocol__winner-row" : ""}
                             >
                               <td>{a.rating ?? "—"}</td>
+                              <td>{a.lot_subject || a.lot_number || "—"}</td>
                               <td>{a.app_number || "—"}</td>
                               <td>{supplierLabel}</td>
                               <td>{formatDateTime(a.app_date)}</td>
