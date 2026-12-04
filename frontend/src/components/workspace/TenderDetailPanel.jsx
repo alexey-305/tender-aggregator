@@ -608,7 +608,7 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
     ),
 
     // Протоколы 44-ФЗ и 223-ФЗ приходят через единый API.
-    protocol: (protocols.length > 0 || !isFz44) && (
+    protocol: (protocols.length > 0 || tender.law === "223-ФЗ") && (
       <div className="detail-section" key="protocol">
         <SectionTitle>Протоколы и результаты ({protocols.length})</SectionTitle>
         {protocols.length === 0 ? (
