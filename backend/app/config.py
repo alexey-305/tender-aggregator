@@ -91,6 +91,7 @@ class Settings(BaseSettings):
         "purchaseProtocolFCODKESMBO",
         "purchaseProtocolZRPZZKESMBO",
         "purchaseProtocolZRPZKESMBO",
+        "protocolLotAllocation",
         "purchaseProtocolOSZ",
         "purchaseProtocolRZ2KESMBO",
         "purchaseProtocolRejectionAESMBO",
