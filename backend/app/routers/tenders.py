@@ -197,6 +197,7 @@ async def list_tenders(
     search_engine = "postgres"
     opensearch_ids: list[str] | None = None
     document_snippets: dict[str, str] = {}
+    search_result: dict | None = None
 
     if q:
         # Полнотекстовый поиск — через OpenSearch (морфология, релевантность).
