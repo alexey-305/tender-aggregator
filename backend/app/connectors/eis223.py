@@ -423,6 +423,14 @@ def _protocol_int(value: str | None) -> int | None:
         return None
 
 
+def _clean_protocol_type_name(value: str | None) -> str | None:
+    if not value:
+        return value
+    cleaned = re.sub(r"/?pID\\d+pID/?", "", value)
+    cleaned = re.sub(r"<[^>]+>", "", cleaned)
+    return cleaned.strip() or None
+
+
 def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = None) -> dict:
     """Разбирает публичные purchaseProtocol, purchaseProtocolPAEP и отмены.
 
@@ -466,7 +474,7 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
         if is_cancellation else _text(_child(data, "registrationNumber"))
     )
     type_code = _text(_child(data, "type"))
-    type_name = (
+    type_name = _clean_protocol_type_name(
         _text(_child(protocol_info, "typeName")) if is_cancellation
         else _text(_child(data, "typeName"))
     )
