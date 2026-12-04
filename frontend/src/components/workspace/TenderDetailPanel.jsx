@@ -607,21 +607,44 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
       </div>
     ),
 
-    // 44-ФЗ: протоколы подгружаются отдельным проходом sync --protocols.
-    // 223-ФЗ: протоколный коннектор пока не реализован; явно показываем это,
-    // чтобы пустой список не воспринимался как отсутствие итогового протокола.
-    protocol: (protocols.length > 0 || !isFz44) && (
+    // Протоколы 44-ФЗ и 223-ФЗ приходят через единый API.
+    protocol: protocols.length > 0 && (
       <div className="detail-section" key="protocol">
-        <SectionTitle>Протоколы и результаты</SectionTitle>
-        {protocols.length === 0 && !isFz44 ? (
-          <p className="page__hint">
-            Протоколы и сведения о результатах закупок 223-ФЗ пока не загружаются из ЕИС.
-            Отсутствие записей здесь не означает, что протокол не опубликован.
-          </p>
-        ) : protocols.map((p) => (
+        <SectionTitle>Протоколы и результаты ({protocols.length})</SectionTitle>
+        {protocols.map((p) => (
           <div key={p.id} className="detail-protocol">
+            {p.source_type_name && (
+              <div className="detail-protocol__subtitle">{p.source_type_name}</div>
+            )}
             <Row label="Номер протокола" value={p.protocol_number} />
-            <Row label="Дата" value={formatDateTime(p.published_at)} />
+            <Row label="Дата публикации" value={formatDateTime(p.published_at)} />
+            <Row label="Тип документа ЕИС" value={p.source_document_type} />
+            <Row label="Код формы" value={p.source_type_code} />
+            {p.protocol_type === "cancellation" && (
+              <Row label="Причина отмены" value={p.cancellation_reason || "Не указана в XML"} />
+            )}
+
+            {p.attachments?.length > 0 && (
+              <div className="detail-protocol__attachments">
+                <div className="detail-protocol__subtitle">Файлы протокола</div>
+                <ul className="detail-documents">
+                  {p.attachments.map((file, i) => (
+                    <li key={file.content_uid || file.url || i}>
+                      <a href={file.url} target="_blank" rel="noreferrer">
+                        {file.file_name || file.doc_kind_name || "Открыть документ"}
+                      </a>
+                      {file.doc_kind_name && <span className="detail-document__version">{file.doc_kind_name}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {p.lots?.length > 0 && (
+              <div className="detail-protocol__subtitle">
+                Лоты: {p.lots.map((lot) => lot.subject).filter(Boolean).join("; ")}
+              </div>
+            )}
 
             {p.commission_members?.length > 0 && (
               <>
@@ -640,32 +663,55 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
             {p.applications?.length > 0 && (
               <>
                 <div className="detail-protocol__subtitle">
-                  Заявки ({p.applications.length}) — участники обезличены самим документом ЕИС
+                  Заявки ({p.applications.length})
                 </div>
-                <table className="detail-protocol__applications">
-                  <thead>
-                    <tr>
-                      <th>Место</th>
-                      <th>№ заявки</th>
-                      <th>Подана</th>
-                      <th>Цена</th>
-                      <th>Допуск</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[...p.applications]
-                      .sort((a, b) => (a.rating ?? 999) - (b.rating ?? 999))
-                      .map((a) => (
-                        <tr key={a.app_number} className={a.rating === 1 ? "detail-protocol__winner-row" : ""}>
-                          <td>{a.rating ?? "—"}</td>
-                          <td>{a.app_number}</td>
-                          <td>{formatDateTime(a.app_date)}</td>
-                          <td>{a.final_price ? formatMoney(a.final_price, tender.currency) : "—"}</td>
-                          <td>{a.admitted ? "Допущена" : "Отклонена"}</td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
+                <div className="detail-table-wrap">
+                  <table className="detail-protocol__applications">
+                    <thead>
+                      <tr>
+                        <th>Место</th>
+                        <th>№ заявки</th>
+                        <th>Участник</th>
+                        <th>Подана</th>
+                        <th>Цена</th>
+                        <th>Допуск</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[...p.applications]
+                        .sort((a, b) => (a.rating ?? 999) - (b.rating ?? 999))
+                        .map((a, i) => {
+                          const supplier = a.supplier || {};
+                          const supplierInfo = supplier.mainInfo || supplier;
+                          const supplierName = supplierInfo.name || supplierInfo.fullName || supplierInfo.shortName;
+                          const supplierInn = supplierInfo.inn;
+                          const supplierLabel = [
+                            supplierName,
+                            supplierInn ? `ИНН ${supplierInn}` : null,
+                          ].filter(Boolean).join(" · ") || "Не раскрыт в XML ЕИС";
+                          const price = a.final_price ?? a.price ?? a.last_price;
+                          const admission = a.admitted === true
+                            ? "Допущена"
+                            : a.admitted === false
+                              ? "Отклонена"
+                              : (a.accepted_raw || "Не указано");
+                          return (
+                            <tr
+                              key={`${a.app_number || "app"}-${i}`}
+                              className={a.is_winner === true || a.rating === 1 ? "detail-protocol__winner-row" : ""}
+                            >
+                              <td>{a.rating ?? "—"}</td>
+                              <td>{a.app_number || "—"}</td>
+                              <td>{supplierLabel}</td>
+                              <td>{formatDateTime(a.app_date)}</td>
+                              <td>{price != null ? formatMoney(price, tender.currency) : "—"}</td>
+                              <td>{admission}</td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
               </>
             )}
           </div>
