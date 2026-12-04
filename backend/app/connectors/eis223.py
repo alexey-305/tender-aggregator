@@ -594,7 +594,7 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
             for app_elem in lot_block.iter():
                 if _local(app_elem.tag) != "application":
                     continue
-                supplier_elem = _child(app_elem, "supplierInfo")
+                supplier_elem = _child(app_elem, "supplierInfo") or _child(app_elem, "provider")
                 rating_raw = _text(_child(app_elem, "rating"))
                 accepted_raw = (
                     _text(_child(app_elem, "considerationResultInfo", "accepted"))
@@ -644,7 +644,12 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
         winners = applications
 
     final_price = winners[0].get("final_price") if len(winners) == 1 else None
-    participants_count = len(applications) or None
+    supplier_inns = {
+        str((app.get("supplier") or {}).get("inn") or "").strip()
+        for app in applications
+        if isinstance(app.get("supplier"), dict) and (app.get("supplier") or {}).get("inn")
+    }
+    participants_count = len(supplier_inns) if supplier_inns else (len(applications) or None)
     cancellation_reason = _text(_child(data, "cancellationReason")) if is_cancellation else None
 
     return {
