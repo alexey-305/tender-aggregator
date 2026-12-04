@@ -90,6 +90,7 @@ class Settings(BaseSettings):
         "purchaseProtocolCCZPESMBO",
         "purchaseProtocolFCODKESMBO",
         "purchaseProtocolZRPZZKESMBO",
+        "purchaseProtocolZRPZKESMBO",
         "purchaseProtocolOSZ",
         "purchaseProtocolRZ2KESMBO",
         "purchaseProtocolRejectionAESMBO",
