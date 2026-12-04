@@ -10,6 +10,9 @@ getDocsByOrgRegion (subsystemType=RI223, documentType223=purchaseNotice) тем
 
 from __future__ import annotations
 
+import pytest
+
+from app.connectors.base import ConnectorUnavailableError
 from app.connectors.eis223 import Eis223Connector, _guess_procedure_type, _parse_223_notification_xml
 from app.models.enums import ProcedureType, TenderLaw, TenderStatus
 
@@ -501,3 +504,42 @@ def test_unknown_223_status_is_not_misclassified_as_published():
     card = _parse_223_notification_xml(xml.encode("utf-8"))
     defaults = Eis223Connector().extract_tender_defaults(card)
     assert defaults["status"] == TenderStatus.UNKNOWN
+
+
+@pytest.mark.asyncio
+async def test_list_tenders_continues_when_one_223_notice_type_fails(monkeypatch, caplog):
+    connector = Eis223Connector()
+    monkeypatch.setattr(connector.settings, "eis_token", "test-token")
+    monkeypatch.setattr(connector.settings, "eis_org_region", "64")
+    monkeypatch.setattr(
+        connector.settings,
+        "eis_document_types_223",
+        ["brokenNoticeType", "purchaseNotice", "purchaseNoticeAESMBO"],
+    )
+
+    queried_types = []
+    downloaded_archives = []
+    archive_url = "https://example.invalid/223-notices.zip"
+
+    async def fake_fetch_archive_urls(*, exact_date, document_types=None):
+        document_type = document_types[0]
+        queried_types.append(document_type)
+        if document_type == "brokenNoticeType":
+            raise ConnectorUnavailableError("temporary EIS error")
+        return [archive_url]
+
+    async def fake_download_and_parse_archive(url):
+        downloaded_archives.append(url)
+        return []
+
+    monkeypatch.setattr(connector, "_fetch_archive_urls", fake_fetch_archive_urls)
+    monkeypatch.setattr(connector, "_download_and_parse_archive", fake_download_and_parse_archive)
+
+    with caplog.at_level("WARNING"):
+        refs = await connector.list_tenders()
+
+    assert queried_types == ["brokenNoticeType", "purchaseNotice", "purchaseNoticeAESMBO"]
+    # Один и тот же архив, возвращённый двумя типами, скачивается только один раз.
+    assert downloaded_archives == [archive_url]
+    assert refs == []
+    assert any("частичная загрузка" in record.message for record in caplog.records)
