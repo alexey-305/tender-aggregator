@@ -426,7 +426,7 @@ def _protocol_int(value: str | None) -> int | None:
 def _clean_protocol_type_name(value: str | None) -> str | None:
     if not value:
         return value
-    cleaned = re.sub(r"/?pID\\d+pID/?", "", value)
+    cleaned = re.sub(r"/?pID\d+pID/?", "", value)
     cleaned = re.sub(r"<[^>]+>", "", cleaned)
     return cleaned.strip() or None
 
