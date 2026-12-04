@@ -659,7 +659,7 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
         "source_document_type": source_document_type,
         "source_document_guid": source_guid,
         "source_type_code": type_code,
-        "source_type_name": type_name or ("Протокол закупки у единственного поставщика" if is_paep else root_name),
+        "source_type_name": (f"Отмена: {type_name}" if is_cancellation and type_name else type_name) or ("Протокол проведения закупки у единственного поставщика" if is_paep else root_name),
         "cancellation_reason": cancellation_reason,
         "attachments": attachments,
         "file_url": attachments[0]["url"] if attachments else None,
