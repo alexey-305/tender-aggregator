@@ -275,6 +275,9 @@ class TenderParticipant(UUIDPrimaryKeyMixin, Base):
 
 class TenderProtocol(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "tender_protocols"
+    __table_args__ = (
+        UniqueConstraint("tender_id", "source_document_guid", name="uq_tender_protocol_source_guid"),
+    )
 
     tender_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenders.id"))
     tender: Mapped[Tender] = relationship(back_populates="protocols")
@@ -283,6 +286,14 @@ class TenderProtocol(UUIDPrimaryKeyMixin, Base):
     protocol_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     file_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_document_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    source_document_guid: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_type_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    source_type_name: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    cancellation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attachments: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    lots: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    raw_data: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     # Состав комиссии и построчные заявки — подтверждено реальным протоколом
     # epProtocolEF2020Final (44-ФЗ, электронный аукцион, 2026-11-25): участники
