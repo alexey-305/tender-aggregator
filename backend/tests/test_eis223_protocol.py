@@ -1,5 +1,6 @@
 """Реальные структуры публичных протоколов ЕИС 223-ФЗ (TFF-16.2)."""
 
+import pytest
 from sqlalchemy import select
 
 from app.connectors.eis223 import _parse_223_protocol_xml
@@ -142,9 +143,6 @@ def test_parse_223_protocol_cancellation_is_an_event_not_a_final_protocol():
     assert result["cancellation_reason"] == "Техническая ошибка"
     assert result["final_price"] is None
 
-
-
-import pytest
 
 
 @pytest.mark.asyncio
