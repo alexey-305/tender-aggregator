@@ -1,7 +1,7 @@
 """store all structured procurement items within 223-FZ lots
 
 Revision ID: d1e2f3a4b5c6
-Revises: 0a1b2c3d4e5f
+Revises: 2b3c4d5e6f7a
 Create Date: 2026-12-04
 """
 from typing import Sequence, Union
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 
 
 revision: str = "d1e2f3a4b5c6"
-down_revision: Union[str, None] = "0a1b2c3d4e5f"
+down_revision: Union[str, None] = "2b3c4d5e6f7a"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
