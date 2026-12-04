@@ -41,6 +41,14 @@ class Settings(BaseSettings):
     # не только СМП" в справочнике не оказалось — честно перебираем все
     # найденные актуальные коды, а не один, чтобы не терять закупки.
     eis_subsystem_type_223: str = "RI223"
+
+    # ПП РФ № 615 — самостоятельная подсистема ЕИС PPRF615. Коды извещений
+    # подтверждены в nsiDocumentTypes; используют тот же SOAP/GOST-транспорт.
+    eis_subsystem_type_615: str = "PPRF615"
+    eis_document_types_615: list[str] = [
+        "pprf615NotificationEF",
+        "pprf615NotificationPO",
+    ]
     eis_document_types_223: list[str] = [
         "purchaseNotice",
         "purchaseNoticeAESMBO",
