@@ -11,12 +11,11 @@ Celery-задачи на этапе 8 (мониторинг/планировщи
             умеет период одним запросом (periodInfo/exactDate — всегда
             ОДНА дата), поэтому это именно цикл по дням, день за днём.
         python -m app.sync eis --protocols --since 2026-11-18 --until 2026-11-25
-            — отдельно забрать протоколы подведения итогов (только 44-ФЗ,
-            электронный аукцион, документ epProtocolEF2020Final — честный,
-            сознательно ограниченный набор, см. app/connectors/eis.py:
-            fetch_protocols) и дозаполнить ими уже существующие закупки
-            (final_price/participants_count), сопоставляя по
-            purchase_number == Tender.registry_number.
+        python -m app.sync eis223 --protocols --since 2026-11-18 --until 2026-11-25
+            — отдельно забрать протоколы 44-ФЗ или 223-ФЗ и дополнить ими
+            существующие закупки. Для 223-ФЗ загружаются публичные типы
+            протоколов из nsiDocumentTypes223, включая PAEP и отмены; полный
+            payload, заявки, лоты и приложения сохраняются в tender_protocols.
 
 Честно обновляет TenderSource: last_polled_at всегда, last_success_at и
 records_fetched_total только при реальном успехе, error_count — при ошибках.
