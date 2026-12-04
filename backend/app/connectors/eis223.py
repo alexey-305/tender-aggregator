@@ -662,10 +662,13 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
     # Считаем уникальные организации, только если ИНН раскрыт по каждой
     # заявке. Если часть заявок обезличена, сохраняем число строк заявок,
     # не выдавая частичный список раскрытых ИНН за полное число участников.
+    # Количество участников считаем достоверным только тогда, когда ИНН
+    # раскрыт по каждой заявке. Число строк заявок не равно числу участников:
+    # один поставщик может подать заявки по нескольким лотам.
     participants_count = (
         len(supplier_inns)
         if applications and identified_applications == len(applications) and supplier_inns
-        else (len(applications) or None)
+        else None
     )
     cancellation_reason = _text(_child(data, "cancellationReason")) if is_cancellation else None
 
