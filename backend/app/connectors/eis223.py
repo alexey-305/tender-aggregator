@@ -883,10 +883,47 @@ class Eis223Connector(BaseConnector):
         self._require_config()
         exact_date = self._exact_date_for(since)
 
-        try:
-            archive_urls = await self._fetch_archive_urls(exact_date=exact_date)
-        except EisClientError as exc:
-            raise ConnectorUnavailableError(str(exc)) from exc
+        document_types = self.settings.eis_document_types_223
+        if not document_types:
+            raise ConnectorUnavailableError("Не настроены documentType223 для извещений")
+
+        # Каждый тип документа запрашиваем отдельно: временная ошибка одного
+        # типа не должна блокировать загрузку извещений остальных типов.
+        archive_urls: list[str] = []
+        errors: list[str] = []
+        successful_types = 0
+        for document_type in document_types:
+            try:
+                urls = await self._fetch_archive_urls(
+                    exact_date=exact_date,
+                    document_types=[document_type],
+                )
+                successful_types += 1
+                archive_urls.extend(urls)
+            except (ConnectorError, EisClientError) as exc:
+                errors.append(f"{document_type}: {exc}")
+                logger.warning(
+                    "[eis223] тип извещения %s за %s пропущен: %s",
+                    document_type,
+                    exact_date,
+                    exc,
+                )
+
+        if successful_types == 0 and errors:
+            raise ConnectorUnavailableError(
+                "Не удалось получить ни один тип извещений 223-ФЗ: " + "; ".join(errors)
+            )
+        if errors:
+            logger.warning(
+                "[eis223] частичная загрузка за %s: успешно типов %d/%d; ошибки: %s",
+                exact_date,
+                successful_types,
+                len(document_types),
+                "; ".join(errors),
+            )
+
+        # Один и тот же архив может быть возвращён несколькими типами ЕИС.
+        archive_urls = list(dict.fromkeys(archive_urls))
 
         refs: list[RawTenderRef] = []
         self._card_cache.clear()
