@@ -265,3 +265,43 @@ async def test_mark_documents_for_reprocessing_preserves_existing_text(db_sessio
     assert current.is_indexed is True
     assert current.extracted_text == "Старый извлечённый текст"
     assert old_version.needs_reprocessing is False
+
+
+@pytest.mark.asyncio
+async def test_unsupported_document_is_not_marked_indexed_or_retried_forever(db_session, monkeypatch):
+    tender = Tender(
+        registry_number="TEST-DOC-UNSUPPORTED-0001",
+        title="Закупка с архивом",
+        subject="Закупка с архивом",
+        law=TenderLaw.FZ_223,
+    )
+    db_session.add(tender)
+    await db_session.flush()
+    document = TenderDocument(
+        tender_id=tender.id,
+        file_name="technical_documents.zip",
+        file_url="https://example.invalid/technical_documents.zip",
+    )
+    db_session.add(document)
+    await db_session.flush()
+
+    from app.services import document_processing as processing
+
+    async def fake_fetch(_url):
+        return b"PK\\x03\\x04archive-bytes"
+
+    monkeypatch.setattr(processing, "fetch_document_bytes", fake_fetch)
+    assert await processing.process_document(db_session, document) is False
+    assert document.is_indexed is False
+    assert document.extracted_text is None
+    assert document.processing_error == "Неподдерживаемый формат файла: .zip"
+
+    await db_session.commit()
+    processed = await processing.process_pending_documents(db_session)
+    assert processed == 0
+
+    # Явный повторный прогон очищает терминальную ошибку и возвращает файл в очередь.
+    assert await processing.mark_documents_for_reprocessing(db_session, tender_id=tender.id) == 1
+    await db_session.refresh(document)
+    assert document.processing_error is None
+    assert document.needs_reprocessing is True
