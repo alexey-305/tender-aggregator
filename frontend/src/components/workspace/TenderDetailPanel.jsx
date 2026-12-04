@@ -671,6 +671,13 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
               </div>
             )}
 
+            {p.raw_data && (
+              <details className="detail-protocol__raw">
+                <summary>Полная структура XML и вкладок ЕИС</summary>
+                <pre>{JSON.stringify(p.raw_data, null, 2)}</pre>
+              </details>
+            )}
+
             {p.commission_members?.length > 0 && (
               <>
                 <div className="detail-protocol__subtitle">Состав комиссии</div>
