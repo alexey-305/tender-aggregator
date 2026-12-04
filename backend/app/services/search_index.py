@@ -291,10 +291,15 @@ async def search_tenders(
     if region:
         filters.append({"term": {"region": region}})
 
+    # Fetch the ranked candidate set first. SQL filters (NMCK, customer,
+    # favorites, deadlines, etc.) must be applied before pagination; otherwise
+    # a page can be underfilled and total becomes incorrect.
+    result_limit = 10000
     body = {
         "query": {"bool": {"must": must or [{"match_all": {}}], "filter": filters}},
-        "from": (page - 1) * page_size,
-        "size": page_size,
+        "from": 0,
+        "size": result_limit,
+        "track_total_hits": True,
     }
     if q:
         # Подсветка совпадения внутри текста документа — иначе в выдаче
@@ -321,6 +326,7 @@ async def search_tenders(
     return {
         "total": hits["total"]["value"],
         "ids": [hit["_id"] for hit in hits["hits"]],
+        "limit_reached": hits["total"]["value"] > result_limit,
         "document_snippets": document_snippets,
     }
 
