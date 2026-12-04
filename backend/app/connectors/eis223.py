@@ -472,7 +472,10 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
         raise ConnectorError(f"В XML {root_name} не найден {data_name}")
 
     purchase_info = _child(data, "purchaseInfo")
-    purchase_number = _text(_child(purchase_info, "purchaseNoticeNumber"))
+    purchase_number = (
+        _text(_child(purchase_info, "purchaseNoticeNumber"))
+        or _text(_child(data, "purchaseNoticeNumber"))
+    )
     if not purchase_number:
         raise ConnectorError(f"В XML {root_name} отсутствует purchaseNoticeNumber")
 
