@@ -360,7 +360,7 @@ function TenderCompareTable({ tenders, onClose }) {
               {tenders.map((t) => (
                 <th key={t.id}>
                   <strong>{t.registry_number}</strong>
-                  <span>{t.law}</span>
+                  <span>{LAW_LABELS[t.law] || t.law}</span>
                 </th>
               ))}
             </tr>
