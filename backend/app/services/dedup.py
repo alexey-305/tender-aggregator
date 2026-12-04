@@ -556,10 +556,10 @@ async def _sync_protocol_participants(
         if record["is_winner"]:
             result = ParticipantResult.WON
             winner_organization_ids.add(organization.id)
-        elif record["is_disqualified"]:
-            result = ParticipantResult.DISQUALIFIED
         elif record["is_lost"]:
             result = ParticipantResult.LOST
+        elif record["is_disqualified"]:
+            result = ParticipantResult.DISQUALIFIED
         else:
             result = ParticipantResult.PENDING
 
