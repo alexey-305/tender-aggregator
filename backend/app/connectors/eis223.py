@@ -390,9 +390,14 @@ def _xml_to_json(element: ET.Element | None):
     if element is None:
         return None
     children = [child for child in element if _local(child.tag) != "cryptoSigns"]
+    attributes = {f"@{_local(key)}": value for key, value in element.attrib.items()}
     if not children:
         value = (element.text or "").strip()
-        return value or None
+        if not attributes:
+            return value or None
+        if value:
+            attributes["#text"] = value
+        return attributes
     result: dict = {}
     for child in children:
         key = _local(child.tag)
@@ -403,8 +408,10 @@ def _xml_to_json(element: ET.Element | None):
             result[key].append(value)
         else:
             result[key] = value
-    for key, value in element.attrib.items():
-        result[f"@{_local(key)}"] = value
+    text_value = (element.text or "").strip()
+    if text_value:
+        result["#text"] = text_value
+    result.update(attributes)
     return result
 
 
