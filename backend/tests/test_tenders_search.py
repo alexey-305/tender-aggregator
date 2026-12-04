@@ -20,6 +20,7 @@ from httpx import ASGITransport, AsyncClient
 from app.database import get_db
 from app.deps import get_optional_current_account_id
 from app.main import app
+from app.routers import tenders as tenders_router
 from app.models import Account, Organization, ProcedureType, Tender, TenderDocument, TenderFavorite, TenderLaw
 
 
@@ -331,3 +332,73 @@ async def test_export_xlsx_respects_selected_columns_and_order(db_session):
         ]
     finally:
         app.dependency_overrides.clear()
+
+
+
+@pytest.mark.asyncio
+async def test_opensearch_filters_are_applied_before_pagination(db_session, monkeypatch):
+    # OpenSearch relevance order: 200k, 50k, 100k. The NMCK filter must be
+    # applied before slicing pages, so page 1 and page 2 each contain one row
+    # and total reflects the two rows that survive the SQL filter.
+    highest = Tender(
+        registry_number="TEST-OS-PAGE-0001",
+        title="Поставка оборудования A",
+        subject="Поставка оборудования A",
+        law=TenderLaw.FZ_44,
+        nmck=200000,
+    )
+    excluded = Tender(
+        registry_number="TEST-OS-PAGE-0002",
+        title="Поставка оборудования B",
+        subject="Поставка оборудования B",
+        law=TenderLaw.FZ_44,
+        nmck=50000,
+    )
+    second = Tender(
+        registry_number="TEST-OS-PAGE-0003",
+        title="Поставка оборудования C",
+        subject="Поставка оборудования C",
+        law=TenderLaw.FZ_44,
+        nmck=100000,
+    )
+    db_session.add_all([highest, excluded, second])
+    await db_session.flush()
+
+    async def fake_search_tenders(**kwargs):
+        return {
+            "total": 3,
+            "ids": [str(highest.id), str(excluded.id), str(second.id)],
+            "limit_reached": False,
+            "document_snippets": {},
+        }
+
+    monkeypatch.setattr(tenders_router, "search_tenders", fake_search_tenders)
+
+    async def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            page_one = await client.get(
+                "/api/tenders",
+                params={"q": "оборудование", "min_nmck": 100000, "page": 1, "page_size": 1},
+            )
+            page_two = await client.get(
+                "/api/tenders",
+                params={"q": "оборудование", "min_nmck": 100000, "page": 2, "page_size": 1},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert page_one.status_code == 200
+    assert page_two.status_code == 200
+    first_body = page_one.json()
+    second_body = page_two.json()
+    assert first_body["total"] == 2
+    assert second_body["total"] == 2
+    assert [row["id"] for row in first_body["items"]] == [str(highest.id)]
+    assert [row["id"] for row in second_body["items"]] == [str(second.id)]
+    assert first_body["search_engine"] == "opensearch"
+    assert first_body["search_limit_reached"] is False
