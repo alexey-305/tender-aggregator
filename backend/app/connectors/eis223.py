@@ -426,6 +426,239 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
     )
 
 
+def _xml_to_json(element: ET.Element | None):
+    """Сохраняет XML-структуру в JSON, не теряя повторяющиеся элементы.
+
+    Криптографические подписи не нужны для поиска и аналитики; их исключаем,
+    чтобы не раздувать JSON десятками килобайт base64 на каждый документ.
+    Все остальные неизвестные поля сохраняются без привязки к конкретному type.
+    """
+    if element is None:
+        return None
+    children = [child for child in element if _local(child.tag) != "cryptoSigns"]
+    if not children:
+        value = (element.text or "").strip()
+        return value or None
+    result: dict = {}
+    for child in children:
+        key = _local(child.tag)
+        value = _xml_to_json(child)
+        if key in result:
+            if not isinstance(result[key], list):
+                result[key] = [result[key]]
+            result[key].append(value)
+        else:
+            result[key] = value
+    for key, value in element.attrib.items():
+        result[f"@{_local(key)}"] = value
+    return result
+
+
+def _protocol_bool(value: str | None) -> bool | None:
+    if value is None:
+        return None
+    normalized = value.strip().lower()
+    if normalized in {"t", "true", "1", "yes", "y"}:
+        return True
+    if normalized in {"n", "false", "0", "no"}:
+        return False
+    return None
+
+
+def _protocol_int(value: str | None) -> int | None:
+    try:
+        return int(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = None) -> dict:
+    """Разбирает публичные purchaseProtocol, purchaseProtocolPAEP и отмены.
+
+    Основа — реальные XML из отдельной выборки ЕИС 223-ФЗ (TFF-16.2).
+    Код type/typeName — тип формы протокола, а не documentType223 из NSI.
+    Весь неизвестный payload сохраняется в raw_data, поэтому новые формы
+    протоколов не приводят к потере данных.
+    """
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        raise ConnectorError(f"Не удалось разобрать XML протокола 223-ФЗ: {exc}") from exc
+
+    root_name = _local(root.tag)
+    data_names = {
+        "purchaseProtocol": "purchaseProtocolData",
+        "purchaseProtocolPAEP": "purchaseProtocolPAEPData",
+        "protocolCancellation": "protocolCancellationData",
+    }
+    data_name = data_names.get(root_name)
+    if data_name is None:
+        raise ConnectorError(f"Неподдерживаемый корневой элемент протокола 223-ФЗ: {root_name}")
+
+    body = _child(root, "body")
+    item = next((node for node in body or [] if _local(node.tag) == "item"), None)
+    data = _child(item, data_name)
+    if data is None:
+        raise ConnectorError(f"В XML {root_name} не найден {data_name}")
+
+    purchase_info = _child(data, "purchaseInfo")
+    purchase_number = _text(_child(purchase_info, "purchaseNoticeNumber"))
+    if not purchase_number:
+        raise ConnectorError(f"В XML {root_name} отсутствует purchaseNoticeNumber")
+
+    is_cancellation = root_name == "protocolCancellation"
+    is_paep = root_name == "purchaseProtocolPAEP"
+    protocol_info = _child(data, "protocolInfo") if is_cancellation else None
+
+    protocol_number = (
+        _text(_child(protocol_info, "registrationNumber"))
+        if is_cancellation else _text(_child(data, "registrationNumber"))
+    )
+    type_code = _text(_child(data, "type"))
+    type_name = (
+        _text(_child(protocol_info, "typeName")) if is_cancellation
+        else _text(_child(data, "typeName"))
+    )
+    if is_cancellation:
+        protocol_type = "cancellation"
+    elif type_name and any(word in type_name.casefold() for word in ("итог", "подведен", "подведён")):
+        protocol_type = "final"
+    elif is_paep:
+        protocol_type = "paep"
+    else:
+        protocol_type = f"223:{type_code or root_name}"
+
+    protocol_date = (
+        _text(_child(data, "publicationDateTime"))
+        or _text(_child(data, "protocolSignDate"))
+        or _text(_child(data, "cancellationDate"))
+    )
+    source_guid = (
+        _text(_child(root, "header", "guid"))
+        or _text(_child(data, "guid"))
+        or _text(_child(item, "guid"))
+    )
+
+    attachments: list[dict] = []
+    attachments_block = _child(data, "attachments")
+    if attachments_block is not None:
+        for document in attachments_block:
+            if _local(document.tag) != "document":
+                continue
+            url = _text(_child(document, "url"))
+            file_name = _text(_child(document, "fileName"))
+            if not url:
+                continue
+            attachments.append({
+                "file_name": file_name or "Документ протокола",
+                "url": url,
+                "doc_kind_name": _text(_child(document, "description")),
+                "content_uid": _text(_child(document, "contentUid")),
+                "doc_date": _text(_child(document, "createDateTime")),
+                "file_size": None,
+            })
+
+    lots: list[dict] = []
+    applications: list[dict] = []
+    applications_block = _child(data, "lotApplicationsList")
+    if applications_block is not None:
+        for lot_block in applications_block:
+            if _local(lot_block.tag) != "protocolLotApplications":
+                continue
+            lot_elem = _child(lot_block, "lot")
+            lot_raw = _xml_to_json(lot_elem) or {}
+            currency = _text(_child(lot_elem, "currency", "code"))
+            lot_item = {
+                "guid": _text(_child(lot_elem, "guid")),
+                "ordinal_number": _text(_child(lot_elem, "ordinalNumber")),
+                "subject": _text(_child(lot_elem, "subject")),
+                "initial_sum": _parse_float(_text(_child(lot_elem, "initialSum"))),
+                "currency": currency,
+                "lot_parameters": _xml_to_json(_child(lot_block, "lotParameters")),
+                "non_price": _xml_to_json(_child(lot_block, "nonPrice")),
+                "raw_data": lot_raw,
+                "applications": [],
+            }
+
+            for app_elem in lot_block.iter():
+                if _local(app_elem.tag) != "application":
+                    continue
+                supplier_elem = _child(app_elem, "supplierInfo")
+                rating_raw = _text(_child(app_elem, "rating"))
+                accepted_raw = (
+                    _text(_child(app_elem, "considerationResultInfo", "accepted"))
+                    or _text(_child(app_elem, "accepted"))
+                    or _text(_child(app_elem, "qualyfingCompetitionInfo", "accepted"))
+                )
+                winner_raw = _text(_child(app_elem, "winnerIndication"))
+                price_raw = (
+                    _text(_child(app_elem, "price"))
+                    or _text(_child(app_elem, "priceInfo", "price"))
+                    or _text(_child(app_elem, "lastPrice"))
+                )
+                app_data = {
+                    "app_number": _text(_child(app_elem, "applicationNumber")),
+                    "app_date": _text(_child(app_elem, "applicationDate")),
+                    "final_price": _parse_float(price_raw),
+                    "price": _parse_float(_text(_child(app_elem, "price"))),
+                    "additional_price": _parse_float(_text(_child(app_elem, "additionalPrice"))),
+                    "last_price": _parse_float(_text(_child(app_elem, "lastPrice"))),
+                    "rating": _protocol_int(rating_raw),
+                    "assessment_result": _text(_child(app_elem, "assessmentResult")),
+                    "accepted_raw": accepted_raw,
+                    "admitted": _protocol_bool(accepted_raw),
+                    "winner_indication": winner_raw,
+                    "is_winner": _protocol_bool(winner_raw),
+                    "supplier": _xml_to_json(supplier_elem),
+                    "commission_decision": _text(_child(app_elem, "commissionDecision")),
+                    "commission_decision_place": _text(_child(app_elem, "commissionDecisionPlace")),
+                    "contract_signed": _protocol_bool(_text(_child(app_elem, "contractSigned"))),
+                    "raw_data": _xml_to_json(app_elem),
+                }
+                applications.append(app_data)
+                lot_item["applications"].append(app_data)
+            lots.append(lot_item)
+
+    # Итоговая цена определяется только при наличии признака победителя
+    # либо явного первого места среди допущенных. Не угадываем победителя
+    # по минимальной цене: в 223-ФЗ могут действовать неценовые критерии.
+    winners = [
+        app for app in applications
+        if app.get("is_winner") is True
+        or (app.get("rating") == 1 and app.get("admitted") is True)
+    ]
+    if not winners and is_paep and len(applications) == 1:
+        # PAEP — отдельный документ о закупке у единственного поставщика;
+        # lastPrice в нём является ценой предложения этого поставщика.
+        winners = applications
+
+    final_price = winners[0].get("final_price") if len(winners) == 1 else None
+    participants_count = len(applications) or None
+    cancellation_reason = _text(_child(data, "cancellationReason")) if is_cancellation else None
+
+    return {
+        "purchase_number": purchase_number,
+        "protocol_number": protocol_number,
+        "protocol_date": protocol_date,
+        "final_price": final_price if protocol_type == "final" or is_paep else None,
+        "participants_count": participants_count,
+        "commission_members": [],
+        "applications": applications,
+        "protocol_type": protocol_type,
+        "source_document_type": source_document_type,
+        "source_document_guid": source_guid,
+        "source_type_code": type_code,
+        "source_type_name": type_name or ("Протокол закупки у единственного поставщика" if is_paep else root_name),
+        "cancellation_reason": cancellation_reason,
+        "attachments": attachments,
+        "file_url": attachments[0]["url"] if attachments else None,
+        "lots": lots,
+        "raw_data": _xml_to_json(data) or {},
+        "is_final": protocol_type == "final",
+    }
+
+
+
 class Eis223Connector(BaseConnector):
     code = "eis223"
     name = "ЕИС 223-ФЗ (zakupki.gov.ru)"
@@ -455,13 +688,13 @@ class Eis223Connector(BaseConnector):
         self._require_config()
         await self._fetch_archive_urls(exact_date=self._default_exact_date())
 
-    async def _fetch_archive_urls(self, *, exact_date: str) -> list[str]:
+    async def _fetch_archive_urls(self, *, exact_date: str, document_types: list[str] | None = None) -> list[str]:
         """
         Один обход всех актуальных documentType223 (см. докстринг модуля,
         п.2) за ОДНУ дату — объединённый список archiveUrl по всем кодам.
         """
         urls: list[str] = []
-        for document_type223 in self.settings.eis_document_types_223:
+        for document_type223 in (document_types if document_types is not None else self.settings.eis_document_types_223):
             envelope = _build_get_docs_by_org_region_envelope_223(
                 token=self.settings.eis_token,
                 region=self.settings.eis_org_region,
@@ -500,6 +733,57 @@ class Eis223Connector(BaseConnector):
             urls.extend(_text(c) for c in (data_info or []) if _local(c.tag) == "archiveUrl" and _text(c))
 
         return urls
+
+
+    async def fetch_protocols(self, *, since: datetime | None = None) -> list[dict]:
+        """Загружает публичные протоколы 223-ФЗ и события их отмены из ЕИС."""
+        self._require_config()
+        exact_date = self._exact_date_for(since)
+        document_types = self.settings.eis_document_types_223_protocols
+        if not document_types:
+            raise ConnectorUnavailableError("Не настроены documentType223 для протоколов")
+
+        archives: dict[str, str] = {}
+        errors: list[str] = []
+        successful_types = 0
+        for document_type in document_types:
+            try:
+                urls = await self._fetch_archive_urls(
+                    exact_date=exact_date, document_types=[document_type]
+                )
+                successful_types += 1
+                for url in urls:
+                    archives.setdefault(url, document_type)
+            except (ConnectorError, EisClientError) as exc:
+                errors.append(f"{document_type}: {exc}")
+                logger.warning("[eis223] не удалось получить тип протокола %s: %s", document_type, exc)
+
+        if successful_types == 0 and errors:
+            raise ConnectorUnavailableError("; ".join(errors))
+
+        protocols: list[dict] = []
+        for url, document_type in archives.items():
+            try:
+                response = await self.client.download(url)
+                if response.status_code != 200:
+                    logger.error("[eis223] архив протоколов %s вернул HTTP %s", url, response.status_code)
+                    continue
+                with zipfile.ZipFile(io.BytesIO(response.body)) as archive:
+                    for name in archive.namelist():
+                        if not name.lower().endswith(".xml"):
+                            continue
+                        try:
+                            protocols.append(
+                                _parse_223_protocol_xml(
+                                    archive.read(name), source_document_type=document_type
+                                )
+                            )
+                        except ConnectorError as exc:
+                            logger.warning("[eis223] пропущен протокол %s: %s", name, exc)
+            except (EisClientError, zipfile.BadZipFile) as exc:
+                logger.error("[eis223] не удалось скачать/разобрать архив протоколов %s: %s", url, exc)
+
+        return protocols
 
     async def _download_and_parse_archive(self, url: str) -> list[RawTenderCard]:
         response = await self.client.download(url)
