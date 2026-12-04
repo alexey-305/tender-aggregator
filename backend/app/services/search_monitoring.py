@@ -19,7 +19,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import Select, and_, exists, func, or_, select
+from sqlalchemy import Select, Text, and_, cast, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -168,8 +168,19 @@ def apply_search_template_filters(stmt: Select, filters: dict) -> Select:
         okpd2_codes = [str(okpd2).strip()]
     if okpd2_codes:
         code_conditions = [Tender.okpd2.ilike(f"{code}%") for code in okpd2_codes]
+        # 223-ФЗ: один TenderLot может содержать несколько lotItems.
+        # Ищем префикс ОКПД2 во вложенном JSON, иначе профиль видел бы только
+        # первую позицию лота и пропускал закупки с нужным кодом в следующих.
+        lot_items_text = cast(TenderLot.items, Text)
+        lot_item_conditions = [
+            lot_items_text.ilike(f'%"okpd2"%"{code}%')
+            for code in okpd2_codes
+        ]
         lot_match = select(TenderLot.tender_id).where(
-            or_(*[TenderLot.okpd2.ilike(f"{code}%") for code in okpd2_codes])
+            or_(
+                *[TenderLot.okpd2.ilike(f"{code}%") for code in okpd2_codes],
+                *lot_item_conditions,
+            )
         )
         stmt = stmt.where(or_(*code_conditions, Tender.id.in_(lot_match)))
 
