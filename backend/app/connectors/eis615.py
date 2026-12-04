@@ -29,13 +29,21 @@ from app.connectors.eis import (
     _local,
     _parse_date_with_time_flag,
     _parse_dt,
-    _parse_float,
     _text,
 )
 from app.models.enums import ProcedureType, TenderLaw, TenderStatus
 from app.services.eis_client import EisClient, EisClientError
 
 logger = logging.getLogger("connectors.eis615")
+
+
+def _parse_float(value: str | None) -> float | None:
+    if value in (None, ""):
+        return None
+    try:
+        return float(str(value).replace(" ", "").replace(",", "."))
+    except (TypeError, ValueError):
+        return None
 
 
 def _parse_615_notification_xml(raw: bytes) -> RawTenderCard:
@@ -372,7 +380,6 @@ class Eis615Connector(BaseConnector):
             "region": data.get("region"),
             "delivery_address": data.get("delivery_address"),
             "delivery_region": data.get("delivery_region"),
-            "delivery_term_text": data.get("delivery_term"),
             "payment_terms": data.get("payment_terms"),
             "bid_security_amount": bid_security,
             "bid_security_required": bid_security > 0 if bid_security is not None else None,
