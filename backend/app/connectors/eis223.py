@@ -507,13 +507,16 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
                 continue
             url = _text(_child(document, "url"))
             file_name = _text(_child(document, "fileName"))
-            if not url:
+            content_uid = _text(_child(document, "contentUid"))
+            description = _text(_child(document, "description"))
+            if not any((url, file_name, content_uid)):
                 continue
             attachments.append({
                 "file_name": file_name or "Документ протокола",
                 "url": url,
-                "doc_kind_name": _text(_child(document, "description")),
-                "content_uid": _text(_child(document, "contentUid")),
+                "doc_kind_name": description,
+                "doc_description": description,
+                "content_uid": content_uid,
                 "doc_date": _text(_child(document, "createDateTime")),
                 "file_size": None,
             })
