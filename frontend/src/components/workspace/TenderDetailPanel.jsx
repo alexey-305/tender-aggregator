@@ -608,10 +608,15 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
     ),
 
     // Протоколы 44-ФЗ и 223-ФЗ приходят через единый API.
-    protocol: protocols.length > 0 && (
+    protocol: (protocols.length > 0 || !isFz44) && (
       <div className="detail-section" key="protocol">
         <SectionTitle>Протоколы и результаты ({protocols.length})</SectionTitle>
-        {protocols.map((p) => (
+        {protocols.length === 0 ? (
+          <p className="page__hint">
+            Пока нет загруженных протоколов. Для 223-ФЗ ЕИС проверяется отдельным ежедневным проходом;
+            отсутствие записи здесь не подтверждает отсутствие опубликованного документа.
+          </p>
+        ) : protocols.map((p) => (
           <div key={p.id} className="detail-protocol">
             {p.source_type_name && (
               <div className="detail-protocol__subtitle">{p.source_type_name}</div>
