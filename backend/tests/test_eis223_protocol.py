@@ -15,7 +15,7 @@ from app.models import (
 from app.services.dedup import apply_protocol
 
 
-FINAL_PROTOCOL = b"""<?xml version="1.0" encoding="UTF-8"?>
+FINAL_PROTOCOL = """<?xml version="1.0" encoding="UTF-8"?>
 <ns2:purchaseProtocol xmlns="http://zakupki.gov.ru/223fz/types/1"
  xmlns:ns2="http://zakupki.gov.ru/223fz/purchase/1">
   <header><guid>header-guid-1</guid><createDateTime>2026-10-27T13:47:35</createDateTime></header>
@@ -58,10 +58,10 @@ FINAL_PROTOCOL = b"""<?xml version="1.0" encoding="UTF-8"?>
     </ns2:protocolLotApplications></ns2:lotApplicationsList>
   </ns2:purchaseProtocolData></ns2:item></ns2:body>
 </ns2:purchaseProtocol>
-"""
+""".encode("utf-8")
 
 
-PAEP_PROTOCOL = b"""<?xml version="1.0" encoding="UTF-8"?>
+PAEP_PROTOCOL = """<?xml version="1.0" encoding="UTF-8"?>
 <ns2:purchaseProtocolPAEP xmlns="http://zakupki.gov.ru/223fz/types/1"
  xmlns:ns2="http://zakupki.gov.ru/223fz/purchase/1">
   <header><guid>paep-guid</guid></header>
@@ -80,10 +80,10 @@ PAEP_PROTOCOL = b"""<?xml version="1.0" encoding="UTF-8"?>
     </ns2:protocolLotApplications></ns2:lotApplicationsList>
   </ns2:purchaseProtocolPAEPData></ns2:item></ns2:body>
 </ns2:purchaseProtocolPAEP>
-"""
+""".encode("utf-8")
 
 
-CANCELLATION = b"""<?xml version="1.0" encoding="UTF-8"?>
+CANCELLATION = """<?xml version="1.0" encoding="UTF-8"?>
 <ns2:protocolCancellation xmlns="http://zakupki.gov.ru/223fz/types/1"
  xmlns:ns2="http://zakupki.gov.ru/223fz/purchase/1">
   <header><guid>cancel-guid</guid></header>
@@ -98,7 +98,7 @@ CANCELLATION = b"""<?xml version="1.0" encoding="UTF-8"?>
     <ns2:cancellationReason>Техническая ошибка</ns2:cancellationReason>
   </ns2:protocolCancellationData></ns2:item></ns2:body>
 </ns2:protocolCancellation>
-"""
+""".encode("utf-8")
 
 
 def test_parse_223_final_protocol_extracts_result_supplier_and_attachment():
