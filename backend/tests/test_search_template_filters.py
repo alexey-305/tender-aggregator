@@ -589,3 +589,16 @@ async def test_participant_experience_license_and_additional_requirement_filters
     assert str(experience.id) in experience_ids and str(unknown.id) not in experience_ids
     assert str(license_required.id) in license_ids and str(unknown.id) not in license_ids
     assert str(additional.id) in additional_ids and str(unknown.id) not in additional_ids
+
+
+@pytest.mark.asyncio
+async def test_multiple_source_categories_filter_plans_and_sale_tenders_without_leaking_other_laws(db_session):
+    plan = await _make_tender(db_session, registry_number="TEST-KEYS-PLAN-01", law=TenderLaw.PLAN)
+    sale = await _make_tender(db_session, registry_number="TEST-KEYS-SALE-01", law=TenderLaw.SALE)
+    procurement = await _make_tender(db_session, registry_number="TEST-KEYS-PLAN-SALE-02", law=TenderLaw.FZ_44)
+    await db_session.commit()
+
+    ids = await _run(db_session, {"laws": [TenderLaw.PLAN.value, TenderLaw.SALE.value]})
+    assert str(plan.id) in ids
+    assert str(sale.id) in ids
+    assert str(procurement.id) not in ids
