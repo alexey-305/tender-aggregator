@@ -1,86 +1,38 @@
 """
-Адаптер ЕИС для 223-ФЗ — ТОТ ЖЕ сервис/операция, что и у 44-ФЗ
-(getDocsIP/getDocsByOrgRegion, тот же токен EIS_TOKEN, тот же GOST-TLS
-транспорт), подтверждено вживую 2026-12-01 через реальный WSDL/XSD и реальный
-ответ сервера — НЕ скопировано по аналогии с 44-ФЗ вслепую. Расхождения с
-44-ФЗ, которых нет ни в одном из ранее написанных коннекторов и которые
-стоили отдельной проверки:
+Адаптер ЕИС для 223-ФЗ. Извещения и протоколы используют один интеграционный
+сервис getDocsByOrgRegion/getDocsIP и общий GOST-TLS транспорт с 44-ФЗ, но
+различаются documentType223 и XML-схемами.
 
-1. Запрос отличается только двумя полями selectionParams: subsystemType=RI223
-   (вместо PRIZ) и documentType223 (вместо documentType44) — остальная
-   структура конверта (orgRegion, periodInfo/exactDate, token в
-   soapenv:Header) идентична 44-ФЗ, подтверждено реальным
-   getDocsIP-ws-api.xsd (choice documentType44|documentType223 в одном и том
-   же selectionParams).
-2. У 223-ФЗ НЕТ единого кода типа документа для "любое извещение" — через
-   getNsi(nsiCode223=nsiDocumentTypes223) получен реальный справочник: один
-   общий код purchaseNotice ("иной способ") + 4 кода, ограниченных закупками
-   СРЕДИ СУБЪЕКТОВ МСП (*ESMBO). Остальные перечисленные в справочнике коды
-   помечены "(до 01.07.18)" — устаревший формат, не используются. Поэтому
-   list_tenders здесь делает НЕСКОЛЬКО запросов (по документу на subsystemType/
-   documentType223 из settings.eis_document_types_223), а не один, и
-   объединяет архивы — иначе часть закупок (например, обычный аукцион не
-   для СМП, если он публикуется под другим кодом) была бы молча потеряна.
-   Это зафиксированный, а не подразумеваемый выбор: если впоследствии
-   обнаружится ещё один актуальный код в справочнике — он добавляется в
-   EIS_DOCUMENT_TYPES_223, код extract/parse их не различает.
-3. Корень архивного XML-файла — <ns2:purchaseNotice> (namespace
-   http://zakupki.gov.ru/223fz/purchase/1), совсем другая схема, чем
-   epNotificationEF2020 у 44-ФЗ (purchase.xsd TFF-16.2, а не
-   getDocsIP-ws-api.xsd). Реальные подтверждённые поля (из образца, не из
-   документации): body/item/purchaseNoticeData/{registrationNumber, name,
-   customer/mainInfo/{fullName,shortName,inn,kpp,ogrn,region,okato},
-   purchaseMethodCode, purchaseCodeName, publicationDateTime, status,
-   attachments/document/{fileName,url}, applSubmisionStartDate,
-   electronicPlaceInfo/{name,url}, placingProcedure/summingupDateTime,
-   submissionCloseDateTime, lots/lot/lotData/{subject,currency/code,
-   initialSum,deliveryPlace/{region,address},lotItems/lotItem/{okpd2,okved2,
-   okei,qty},forSmallOrMiddle}}.
-4. submissionCloseDateTime и placingProcedure/summingupDateTime приходят
-   ГОТОВЫМ полным datetime (есть реальное время, не только дата) — в отличие
-   от 44-ФЗ, где procedure_date/results_date почти всегда давали только дату
-   (отсюда _parse_date_with_time_flag и честные has_time-флаги в eis.py).
-   Здесь has_time=True ставится напрямую, без эвристик.
-5. customer/mainInfo/region — готовое, человекочитаемое название региона
-   ("САРАТОВСКАЯ ОБЛАСТЬ") напрямую в данных, а не эвристика по адресу
-   (_guess_region в eis.py — нужна была только потому, что 44-ФЗ таким полем
-   не отдаёт).
-6. Честно НЕ реализовано/не подтверждено в этой версии: (а) значение
-   status='P' подтверждено только ОДНИМ реальным образцом — сопоставлено с
-   TenderStatus.PUBLISHED; остальные возможные коды статуса неизвестны, при
-   встрече честно логируются и тоже трактуются как PUBLISHED (а не падают),
-   см. _STATUS_MAP; (б) прямая ссылка на карточку извещения есть —
-   ns2:urlEIS — но это ссылка в "личном кабинете" (lk.zakupki.gov.ru/.../
-   private/...), а не на публичной странице без входа (в отличие от
-   commonInfo/href у 44-ФЗ); используется как source_url как есть, без
-   проверки, требует ли она реально авторизации в браузере пользователя;
-   (в) bid_security_amount/contract_security_amount/ktru — не встретились в
-   образце, остаются None; (г) протоколы/результаты закупки 223-ФЗ
-   (purchaseProtocol*) — отдельная задача, этот коннектор их не запрашивает
-   и не разбирает (нужен ещё один живой подбор documentType223 через
-   getNsi — полный справочник RI223 с кодами протоколов был виден в одном
-   из прошлых ответов пользователя, но не сохранён на диск; потребуется
-   повторить живую проверку, а не гадать по памяти).
-7. Добавлено 2026-12-02 из того же образца (поля были, просто не читались
-   при первой версии): contact_email (ns2:contact/email — тот же элемент,
-   что уже даёт contact_person/contact_phone) и submission_start_date
-   (ns2:applSubmisionStartDate — прямой потомок purchaseNoticeData, дата без
-   времени).
-8. Сознательно НЕ реализовано: participant_requirements из
-   lots/lot/lotData/forSmallOrMiddle (реальный булев флаг "лот только для
-   СМП") — это было бы честным производным значением из реального поля, но
-   ни один коннектор проекта (включая eis.py для 44-ФЗ) не пишет в это поле,
-   потому что dedup.py._upsert делает безусловный setattr по всем ключам
-   defaults при КАЖДОМ ресинке (каждые 15 мин) — значение затирало бы любую
-   ручную правку аналитика в карточке закупки. Исправление этого поведения
-   dedup.py — отдельная задача, не относящаяся к 223-ФЗ, трогать её здесь не
-   стал.
+1. Для извещений используется subsystemType=RI223 и отдельный набор
+   documentType223 из settings.eis_document_types_223. Для каждого типа
+   выполняется отдельный запрос, архивы объединяются.
+2. XML извещения имеет корень purchaseNotice и разбирается
+   _parse_223_notification_xml. Даты, регион, заказчик, ЭТП, позиции и
+   структурированные поля не копируются из схемы 44-ФЗ.
+3. Для протоколов используется самостоятельный набор актуальных публичных
+   documentType223 из nsiDocumentTypes223, хранящийся в
+   settings.eis_document_types_223_protocols.
+4. fetch_protocols поддерживает purchaseProtocol, purchaseProtocolPAEP,
+   protocolCancellation и protocolLotAllocation. Для lotAllocation используется
+   общий разбор фактического Data-блока без предположения о схеме
+   purchaseProtocol. Протоколы разбираются _parse_223_protocol_xml;
+   неизвестные поля сохраняются в raw_data,
+   криптографические подписи исключаются, приложения сохраняются отдельно.
+5. type/typeName внутри XML — код и название формы протокола, а не
+   documentType223 из справочника ЕИС. Они сохраняются раздельно.
+6. Протоколы, заявки, лоты, сведения о поставщиках, результаты рассмотрения
+   и ссылки на приложения передаются в общий сервис apply_protocol.
+   PAEP и отмены хранятся как отдельные события/форматы и не перезаписывают
+   итоговую цену закупки.
+7. Полный XML-набор для проверки парсера собран из публичных документов ЕИС
+   (260 purchaseProtocol, 35 purchaseProtocolPAEP и 5 protocolCancellation).
 """
 
 from __future__ import annotations
 
 import io
 import logging
+import re
 import uuid
 import zipfile
 import xml.etree.ElementTree as ET
@@ -94,16 +46,16 @@ from app.connectors.base import (
     RawTenderCard,
     RawTenderRef,
 )
-from app.connectors.eis import _child, _local, _text  # честно переиспользуем, не дублируем
+from app.connectors.eis import _child, _local, _text, _parse_date_with_time_flag, _classify_procurement_category, _classify_procurement_direction  # честно переиспользуем, не дублируем
 from app.models.enums import ProcedureType, TenderLaw, TenderStatus
 from app.services.eis_client import EisClient, EisClientError
 
 logger = logging.getLogger("connectors.eis223")
 
 # Подтверждён только код 'P' (реальный образец, 2026-12-01). Остальные
-# значения этого однобуквенного поля в документации/справочниках не
-# встречены — честно логируем и используем PUBLISHED по умолчанию, а не
-# изобретаем полную таблицу кодов.
+# значения этого однобуквенного поля пока не подтверждены XSD/справочником.
+# Не приписываем неизвестной закупке статус PUBLISHED: сохраняем UNKNOWN,
+# логируем исходный код и ждём подтверждённого mapping.
 _STATUS_MAP: dict[str, TenderStatus] = {
     "P": TenderStatus.PUBLISHED,
 }
@@ -181,6 +133,17 @@ def _parse_float(value: str | None) -> float | None:
         return None
 
 
+def _parse_bool(value: str | None) -> bool | None:
+    if value is None:
+        return None
+    normalized = value.strip().lower()
+    if normalized in {"true", "1", "yes"}:
+        return True
+    if normalized in {"false", "0", "no"}:
+        return False
+    return None
+
+
 def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
     try:
         root = ET.fromstring(raw)
@@ -201,6 +164,11 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
     registration_number = _text(_child(data, "registrationNumber"))
     name = _text(_child(data, "name"))
     url_eis = _text(_child(data, "urlEIS"))
+    # В реальном извещении 223-ФЗ urlVSRZ ведёт непосредственно на карточку
+    # закупки на ЭТП. urlEIS ведёт в приватный раздел личного кабинета ЕИС.
+    # Для перехода пользователя приоритетна карточка ЭТП; ссылка ЕИС остаётся
+    # в raw_payload как href_eis для диагностики и fallback.
+    url_vsrz = _text(_child(data, "urlVSRZ"))
 
     customer_elem = _child(data, "customer", "mainInfo")
     customer = None
@@ -221,11 +189,11 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
     status_code = _text(_child(data, "status"))
     if status_code and status_code not in _STATUS_MAP:
         logger.warning(
-            "[eis223] неизвестный код статуса извещения %s: %r — используется PUBLISHED по умолчанию",
+            "[eis223] неизвестный код статуса извещения %s: %r — сохраняем UNKNOWN, не предполагаем PUBLISHED",
             registration_number,
             status_code,
         )
-    status = _STATUS_MAP.get(status_code or "", TenderStatus.PUBLISHED)
+    status = _STATUS_MAP.get(status_code or "", TenderStatus.UNKNOWN)
 
     # Сырые ISO-строки, НЕ разобранные date/datetime объекты — card.data
     # целиком уходит в TenderOrigin.raw_payload (JSON-колонка), а date/
@@ -235,7 +203,10 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
     # приём, что и в eis.py (там card.data хранит *_raw строки, а не объекты).
     publish_date_raw = _text(_child(data, "publicationDateTime"))
     submission_end_date_raw = _text(_child(data, "submissionCloseDateTime"))
-    procedure_date_raw = _text(_child(data, "placingProcedure", "summingupDateTime"))
+    # summingupDateTime — дата подведения итогов, а не дата торгов.
+    # Отдельная дата процедуры в этом XML-фрагменте не передана.
+    results_date_raw = _text(_child(data, "placingProcedure", "summingupDateTime"))
+    procedure_date_raw = None
 
     platform_elem = _child(data, "electronicPlaceInfo")
     platform_name = _text(_child(platform_elem, "name")) if platform_elem is not None else None
@@ -275,7 +246,15 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
             file_name = _text(_child(document, "fileName"))
             if not url or not file_name:
                 continue
-            documents.append({"url": url, "file_name": file_name, "doc_kind_name": None})
+            file_size_raw = _text(_child(document, "fileSize"))
+            documents.append({
+                "url": url,
+                "file_name": file_name,
+                "doc_kind_name": None,
+                "file_size": int(file_size_raw) if file_size_raw and file_size_raw.isdigit() else None,
+                "doc_date": _text(_child(document, "docDate")),
+                "doc_description": _text(_child(document, "docDescription")),
+            })
 
     # Лоты — lots/lot/lotData. isLotOriented=false в образце, но структура
     # всё равно list[lot], поэтому единообразно обходим список (один элемент
@@ -286,6 +265,9 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
     currency_code = "RUB"
     okpd2_first = None
     region_delivery = None
+    delivery_region = None
+    sme_flags: list[bool] = []
+    national_regime: set[str] = set()
     lots_elem = _child(data, "lots")
     if lots_elem is not None:
         for lot_idx, lot in enumerate([c for c in lots_elem if _local(c.tag) == "lot"], start=1):
@@ -300,34 +282,88 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
                 nmck_found = True
             currency_code = _text(_child(lot_data, "currency", "code")) or currency_code
             delivery_place = _child(lot_data, "deliveryPlace")
-            if delivery_place is not None and region_delivery is None:
-                region_delivery = _text(_child(delivery_place, "address"))
-
+            if delivery_place is not None:
+                if region_delivery is None:
+                    region_delivery = _text(_child(delivery_place, "address"))
+                if delivery_region is None:
+                    raw_region = _text(_child(delivery_place, "region"))
+                    delivery_region = " ".join(raw_region.split()) if raw_region else None
+            sme_flag = _parse_bool(_text(_child(lot_data, "forSmallOrMiddle")))
+            if sme_flag is not None:
+                sme_flags.append(sme_flag)
+            if _parse_bool(_text(_child(lot_data, "superiorityNationalRegime"))) is True:
+                national_regime.add("preference")
+            
             lot_okpd2 = None
             lot_qty = None
             lot_unit = None
+            parsed_items: list[dict] = []
             lot_items = _child(lot_data, "lotItems")
             if lot_items is not None:
-                first_item = next((c for c in lot_items if _local(c.tag) == "lotItem"), None)
-                if first_item is not None:
-                    lot_okpd2 = _text(_child(first_item, "okpd2", "code"))
-                    lot_qty = _parse_float(_text(_child(first_item, "qty")))
-                    lot_unit = _text(_child(first_item, "okei", "name"))
-                    if okpd2_first is None:
-                        okpd2_first = lot_okpd2
+                item_rows = [c for c in lot_items if _local(c.tag) == "lotItem"]
+                for item_idx, item_row in enumerate(item_rows, start=1):
+                    okpd2_elem = _child(item_row, "okpd2")
+                    okved2_elem = _child(item_row, "okved2")
+                    okei_elem = _child(item_row, "okei")
+                    item_okpd2 = _text(_child(okpd2_elem, "code"))
+                    item_okpd2_name = _text(_child(okpd2_elem, "name"))
+                    item_okved2 = _text(_child(okved2_elem, "code"))
+                    item_okved2_name = _text(_child(okved2_elem, "name"))
+                    item_qty = _parse_float(_text(_child(item_row, "qty")))
+                    item_unit_code = _text(_child(okei_elem, "code"))
+                    item_unit = _text(_child(okei_elem, "name"))
+                    if item_idx == 1:
+                        lot_okpd2 = item_okpd2
+                        lot_qty = item_qty
+                        lot_unit = item_unit
+                    if okpd2_first is None and item_okpd2:
+                        okpd2_first = item_okpd2
+
+                    item_regime = {}
+                    for source_tag, code in (
+                        ("prohibitionNationalRegime", "prohibition"),
+                        ("constraintNationalRegime", "restriction"),
+                        ("exceptionNationalRegime", "exception"),
+                    ):
+                        flag = _parse_bool(_text(_child(item_row, source_tag)))
+                        if flag is True:
+                            national_regime.add(code)
+                        if flag is not None:
+                            item_regime[code] = flag
+
+                    # raw_data сохраняет и те элементы XML lotItem, для
+                    # которых пока нет отдельных типизированных колонок.
+                    parsed_items.append({
+                        "guid": _text(_child(item_row, "guid")),
+                        "ordinal_number": _text(_child(item_row, "ordinalNumber")) or str(item_idx),
+                        "name": item_okpd2_name or subject,
+                        "okpd2": item_okpd2,
+                        "okpd2_name": item_okpd2_name,
+                        "okved2": item_okved2,
+                        "okved2_name": item_okved2_name,
+                        "quantity": item_qty,
+                        "unit_code": item_unit_code,
+                        "unit": item_unit,
+                        "national_regime": item_regime,
+                        "raw_data": _xml_to_json(item_row),
+                    })
 
             lots.append({
                 "lot_number": ordinal,
                 "subject": subject,
+                "procurement_category": _classify_procurement_category(subject),
+                "procurement_direction": _classify_procurement_direction(subject),
                 "nmck": initial_sum,
                 "okpd2": lot_okpd2,
                 "ktru": None,
                 "quantity": lot_qty,
                 "unit": lot_unit,
+                "items": parsed_items,
             })
 
     data_dict = {
         "subject": name or "",
+        "procurement_category": _classify_procurement_category(name),
         # .value, не сам enum — card.data должен оставаться JSON-сериализуемым
         # (уходит целиком в TenderOrigin.raw_payload), тот же приём, что и в
         # eis.py.
@@ -339,18 +375,31 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
         "submission_end_date_raw": submission_end_date_raw,
         "submission_start_date_raw": submission_start_date_raw,
         "procedure_date_raw": procedure_date_raw,
+        "results_date_raw": results_date_raw,
         "region": region,
         "delivery_address": region_delivery,
+        "delivery_region": delivery_region,
+        "sme_only": (all(sme_flags) if sme_flags and len(set(sme_flags)) == 1 else None),
+        "sme_participation_mode": (
+            "exclusive" if sme_flags and len(set(sme_flags)) == 1 and all(sme_flags)
+            else "unrestricted" if sme_flags and len(set(sme_flags)) == 1
+            else None
+        ),
+        "participant_requirements": "Только субъекты МСП" if sme_flags and all(sme_flags) else None,
+        "national_regime": sorted(national_regime) if national_regime else None,
+        "national_regime_known": True if national_regime else None,
         "okpd2": okpd2_first,
         "contact_person": contact_person,
         "contact_phone": contact_phone,
         "contact_email": contact_email,
         "platform_name": platform_name,
         "platform_url": platform_url,
-        # ns2:urlEIS — реальное подтверждённое поле прямой ссылки (аналог
-        # commonInfo/href у 44-ФЗ), но ведёт в lk.zakupki.gov.ru/.../private/...
-        # (личный кабинет), не на публичную страницу — см. докстринг модуля.
-        "href": url_eis,
+        # Приоритетная ссылка — urlVSRZ (карточка закупки на ЭТП); urlEIS
+        # сохраняется в raw_payload отдельно как href_eis, поскольку ведёт
+        # в приватный раздел ЕИС и может требовать авторизации.
+        "href": url_vsrz or url_eis,
+        "href_eis": url_eis,
+        "href_etp": url_vsrz,
     }
 
     return RawTenderCard(
@@ -362,6 +411,329 @@ def _parse_223_notification_xml(raw: bytes) -> RawTenderCard:
         lots=lots,
         customer=customer,
     )
+
+
+def _xml_to_json(element: ET.Element | None):
+    """Сохраняет XML-структуру в JSON, не теряя повторяющиеся элементы.
+
+    Криптографические подписи не нужны для поиска и аналитики; их исключаем,
+    чтобы не раздувать JSON десятками килобайт base64 на каждый документ.
+    Все остальные неизвестные поля сохраняются без привязки к конкретному type.
+    """
+    if element is None:
+        return None
+    children = [child for child in element if _local(child.tag) != "cryptoSigns"]
+    attributes = {f"@{_local(key)}": value for key, value in element.attrib.items()}
+    if not children:
+        value = (element.text or "").strip()
+        if not attributes:
+            return value or None
+        if value:
+            attributes["#text"] = value
+        return attributes
+    result: dict = {}
+    for child in children:
+        key = _local(child.tag)
+        value = _xml_to_json(child)
+        if key in result:
+            if not isinstance(result[key], list):
+                result[key] = [result[key]]
+            result[key].append(value)
+        else:
+            result[key] = value
+    text_value = (element.text or "").strip()
+    if text_value:
+        result["#text"] = text_value
+    result.update(attributes)
+    return result
+
+
+def _protocol_bool(value: str | None) -> bool | None:
+    if value is None:
+        return None
+    normalized = value.strip().lower()
+    if normalized in {"t", "true", "1", "yes", "y"}:
+        return True
+    if normalized in {"n", "false", "0", "no"}:
+        return False
+    return None
+
+
+def _protocol_int(value: str | None) -> int | None:
+    try:
+        return int(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _clean_protocol_type_name(value: str | None) -> str | None:
+    if not value:
+        return value
+    cleaned = re.sub(r"/?pID\d+pID/?", "", value)
+    cleaned = re.sub(r"<[^>]+>", "", cleaned)
+    return cleaned.strip() or None
+
+
+def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = None) -> dict:
+    """Разбирает публичные purchaseProtocol, purchaseProtocolPAEP и отмены.
+
+    Основа — реальные XML из отдельной выборки ЕИС 223-ФЗ (TFF-16.2).
+    Код type/typeName — тип формы протокола, а не documentType223 из NSI.
+    Весь неизвестный payload сохраняется в raw_data, поэтому новые формы
+    протоколов не приводят к потере данных.
+    """
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        raise ConnectorError(f"Не удалось разобрать XML протокола 223-ФЗ: {exc}") from exc
+
+    root_name = _local(root.tag)
+    data_names = {
+        "purchaseProtocol": "purchaseProtocolData",
+        "purchaseProtocolPAEP": "purchaseProtocolPAEPData",
+        "protocolCancellation": "protocolCancellationData",
+        "protocolLotAllocation": "protocolLotAllocationData",
+    }
+    data_name = data_names.get(root_name)
+    if data_name is None:
+        raise ConnectorError(f"Неподдерживаемый корневой элемент протокола 223-ФЗ: {root_name}")
+
+    body = _child(root, "body")
+    item = next((node for node in body or [] if _local(node.tag) == "item"), None)
+    data = _child(item, data_name)
+    if data is None and root_name == "protocolLotAllocation":
+        # В справочнике ЕИС это отдельный публичный документ о выделении лотов.
+        # Его XSD отличается от purchaseProtocol; не предполагаем точное имя
+        # внутреннего элемента, а сохраняем фактический Data-блок целиком.
+        data = next(
+            (node for node in item or [] if _local(node.tag).lower().endswith("data")),
+            None,
+        )
+        if data is None and item is not None and len(item) == 1:
+            data = item[0]
+    if data is None:
+        raise ConnectorError(f"В XML {root_name} не найден {data_name}")
+
+    purchase_info = _child(data, "purchaseInfo")
+    purchase_number = (
+        _text(_child(purchase_info, "purchaseNoticeNumber"))
+        or _text(_child(data, "purchaseNoticeNumber"))
+    )
+    if not purchase_number:
+        raise ConnectorError(f"В XML {root_name} отсутствует purchaseNoticeNumber")
+
+    is_cancellation = root_name == "protocolCancellation"
+    is_paep = root_name == "purchaseProtocolPAEP"
+    is_lot_allocation = root_name == "protocolLotAllocation"
+    protocol_info = _child(data, "protocolInfo") if is_cancellation else None
+
+    protocol_number = (
+        _text(_child(protocol_info, "registrationNumber"))
+        if is_cancellation else _text(_child(data, "registrationNumber"))
+    )
+    type_code = _text(_child(data, "type"))
+    type_name = _clean_protocol_type_name(
+        _text(_child(protocol_info, "typeName")) if is_cancellation
+        else _text(_child(data, "typeName"))
+    )
+    if is_cancellation:
+        protocol_type = "cancellation"
+    elif is_lot_allocation:
+        protocol_type = "lot_allocation"
+    elif type_name and any(word in type_name.casefold() for word in ("итог", "подведен", "подведён")):
+        protocol_type = "final"
+    elif is_paep:
+        protocol_type = "paep"
+    else:
+        protocol_type = f"223:{type_code or root_name}"
+
+    protocol_date = (
+        _text(_child(data, "publicationDateTime"))
+        or _text(_child(data, "protocolSignDate"))
+        or _text(_child(data, "cancellationDate"))
+    )
+    if protocol_date and len(protocol_date) > 10 and not any(mark in protocol_date[10:] for mark in ("+", "-", "Z")):
+        # В публичных XML 223-ФЗ дата-время обычно без offset. Берём смещение
+        # из реального timeZone заказчика (offset относительно МСК), если оно есть.
+        zone_offset = _protocol_int(_text(_child(data, "customer", "mainInfo", "timeZone", "offset")))
+        if zone_offset is not None and -12 <= zone_offset <= 12:
+            total_offset = 3 + zone_offset
+            sign = "+" if total_offset >= 0 else "-"
+            protocol_date += f"{sign}{abs(total_offset):02d}:00"
+
+    cancellation_date = _text(_child(data, "cancellationDate")) if is_cancellation else None
+    if cancellation_date and len(cancellation_date) > 10 and not any(
+        mark in cancellation_date[10:] for mark in ("+", "-", "Z")
+    ):
+        zone_offset = _protocol_int(_text(_child(data, "customer", "mainInfo", "timeZone", "offset")))
+        if zone_offset is not None and -12 <= zone_offset <= 12:
+            total_offset = 3 + zone_offset
+            sign = "+" if total_offset >= 0 else "-"
+            cancellation_date += f"{sign}{abs(total_offset):02d}:00"
+
+    source_guid = (
+        _text(_child(root, "header", "guid"))
+        or _text(_child(data, "guid"))
+        or _text(_child(item, "guid"))
+    )
+
+    attachments: list[dict] = []
+    attachments_block = _child(data, "attachments")
+    if attachments_block is not None:
+        for document in attachments_block:
+            if _local(document.tag) != "document":
+                continue
+            url = _text(_child(document, "url"))
+            file_name = _text(_child(document, "fileName"))
+            content_uid = _text(_child(document, "contentUid"))
+            description = _text(_child(document, "description"))
+            if not any((url, file_name, content_uid)):
+                continue
+            attachments.append({
+                "file_name": file_name or "Документ протокола",
+                "url": url,
+                "doc_kind_name": description,
+                "doc_description": description,
+                "content_uid": content_uid,
+                "doc_date": _text(_child(document, "createDateTime")),
+                "file_size": None,
+            })
+
+    lots: list[dict] = []
+    applications: list[dict] = []
+    applications_block = _child(data, "lotApplicationsList")
+    if applications_block is not None:
+        for lot_block in applications_block:
+            if _local(lot_block.tag) != "protocolLotApplications":
+                continue
+            lot_elem = _child(lot_block, "lot")
+            if lot_elem is None:  # purchaseProtocolPAEP хранит поля лота прямо в protocolLotApplications
+                lot_elem = lot_block
+            lot_raw = _xml_to_json(lot_elem) or {}
+            currency = _text(_child(lot_elem, "currency", "code"))
+            lot_guid = _text(_child(lot_elem, "guid"))
+            lot_ordinal = _text(_child(lot_elem, "ordinalNumber"))
+            lot_subject = _text(_child(lot_elem, "subject"))
+            lot_item = {
+                "guid": lot_guid,
+                "ordinal_number": lot_ordinal,
+                "subject": lot_subject,
+                "initial_sum": _parse_float(_text(_child(lot_elem, "initialSum"))),
+                "currency": currency,
+                "lot_parameters": _xml_to_json(_child(lot_block, "lotParameters")),
+                "non_price": _xml_to_json(_child(lot_block, "nonPrice")),
+                "raw_data": lot_raw,
+                "applications": [],
+            }
+
+            for app_elem in lot_block.iter():
+                if _local(app_elem.tag) != "application":
+                    continue
+                supplier_elem = _child(app_elem, "supplierInfo") or _child(app_elem, "provider")
+                rating_raw = _text(_child(app_elem, "rating"))
+                accepted_raw = (
+                    _text(_child(app_elem, "considerationResultInfo", "accepted"))
+                    or _text(_child(app_elem, "accepted"))
+                    or _text(_child(app_elem, "qualyfingCompetitionInfo", "accepted"))
+                )
+                winner_raw = _text(_child(app_elem, "winnerIndication"))
+                price_raw = (
+                    _text(_child(app_elem, "price"))
+                    or _text(_child(app_elem, "priceInfo", "price"))
+                    or _text(_child(app_elem, "lastPrice"))
+                )
+                app_data = {
+                    "lot_guid": lot_guid,
+                    "lot_number": lot_ordinal,
+                    "lot_subject": lot_subject,
+                    "app_number": _text(_child(app_elem, "applicationNumber")),
+                    "app_date": _text(_child(app_elem, "applicationDate")),
+                    "final_price": _parse_float(price_raw),
+                    "price": _parse_float(_text(_child(app_elem, "price"))),
+                    "additional_price": _parse_float(_text(_child(app_elem, "additionalPrice"))),
+                    "last_price": _parse_float(_text(_child(app_elem, "lastPrice"))),
+                    "rating": _protocol_int(rating_raw),
+                    "assessment_result": _text(_child(app_elem, "assessmentResult")),
+                    "accepted_raw": accepted_raw,
+                    "admitted": _protocol_bool(accepted_raw),
+                    "winner_indication": winner_raw,
+                    "is_winner": _protocol_bool(winner_raw),
+                    "supplier": _xml_to_json(supplier_elem),
+                    "commission_decision": _text(_child(app_elem, "commissionDecision")),
+                    "commission_decision_place": _text(_child(app_elem, "commissionDecisionPlace")),
+                    "contract_signed": _protocol_bool(_text(_child(app_elem, "contractSigned"))),
+                    "raw_data": _xml_to_json(app_elem),
+                }
+                applications.append(app_data)
+                lot_item["applications"].append(app_data)
+            lots.append(lot_item)
+
+    # Итоговая цена определяется только при наличии признака победителя
+    # либо явного первого места среди допущенных. Не угадываем победителя
+    # по минимальной цене: в 223-ФЗ могут действовать неценовые критерии.
+    winners = [
+        app for app in applications
+        if app.get("is_winner") is True
+        or (app.get("rating") == 1 and app.get("admitted") is True)
+    ]
+    if not winners and is_paep and len(applications) == 1:
+        # PAEP — отдельный документ о закупке у единственного поставщика;
+        # lastPrice в нём является ценой предложения этого поставщика.
+        winners = applications
+
+    final_price = winners[0].get("final_price") if len(winners) == 1 else None
+    supplier_inns: set[str] = set()
+    identified_applications = 0
+    for app in applications:
+        supplier = app.get("supplier") or {}
+        if isinstance(supplier, dict):
+            supplier_main = supplier.get("mainInfo") if isinstance(supplier.get("mainInfo"), dict) else supplier
+            inn = str(supplier_main.get("inn") or "").strip()
+            if inn:
+                supplier_inns.add(inn)
+                identified_applications += 1
+    # Считаем уникальные организации, только если ИНН раскрыт по каждой
+    # заявке. Если часть заявок обезличена, сохраняем число строк заявок,
+    # не выдавая частичный список раскрытых ИНН за полное число участников.
+    # Количество участников считаем достоверным только тогда, когда ИНН
+    # раскрыт по каждой заявке. Число строк заявок не равно числу участников:
+    # один поставщик может подать заявки по нескольким лотам.
+    participants_count = (
+        len(supplier_inns)
+        if applications and identified_applications == len(applications) and supplier_inns
+        else None
+    )
+    cancellation_reason = _text(_child(data, "cancellationReason")) if is_cancellation else None
+
+    return {
+        "purchase_number": purchase_number,
+        "protocol_number": protocol_number,
+        "protocol_date": protocol_date,
+        "final_price": final_price if protocol_type == "final" else None,
+        "participants_count": participants_count,
+        "commission_members": [],
+        "applications": applications,
+        "protocol_type": protocol_type,
+        "source_document_type": source_document_type,
+        "source_document_guid": source_guid,
+        "source_type_code": type_code,
+        "source_type_name": (
+            f"Отмена: {type_name}" if is_cancellation and type_name
+            else type_name
+        ) or (
+            "Протокол проведения закупки у единственного поставщика" if is_paep
+            else "Сведения о выделении лотов в отдельный протокол" if is_lot_allocation
+            else root_name
+        ),
+        "cancellation_reason": cancellation_reason,
+        "cancellation_date": cancellation_date,
+        "attachments": attachments,
+        "file_url": attachments[0]["url"] if attachments else None,
+        "lots": lots,
+        "raw_data": _xml_to_json(data) or {},
+        "is_final": protocol_type == "final",
+    }
+
 
 
 class Eis223Connector(BaseConnector):
@@ -393,13 +765,13 @@ class Eis223Connector(BaseConnector):
         self._require_config()
         await self._fetch_archive_urls(exact_date=self._default_exact_date())
 
-    async def _fetch_archive_urls(self, *, exact_date: str) -> list[str]:
+    async def _fetch_archive_urls(self, *, exact_date: str, document_types: list[str] | None = None) -> list[str]:
         """
         Один обход всех актуальных documentType223 (см. докстринг модуля,
         п.2) за ОДНУ дату — объединённый список archiveUrl по всем кодам.
         """
         urls: list[str] = []
-        for document_type223 in self.settings.eis_document_types_223:
+        for document_type223 in (document_types if document_types is not None else self.settings.eis_document_types_223):
             envelope = _build_get_docs_by_org_region_envelope_223(
                 token=self.settings.eis_token,
                 region=self.settings.eis_org_region,
@@ -439,6 +811,57 @@ class Eis223Connector(BaseConnector):
 
         return urls
 
+
+    async def fetch_protocols(self, *, since: datetime | None = None) -> list[dict]:
+        """Загружает публичные протоколы 223-ФЗ и события их отмены из ЕИС."""
+        self._require_config()
+        exact_date = self._exact_date_for(since)
+        document_types = self.settings.eis_document_types_223_protocols
+        if not document_types:
+            raise ConnectorUnavailableError("Не настроены documentType223 для протоколов")
+
+        archives: dict[str, str] = {}
+        errors: list[str] = []
+        successful_types = 0
+        for document_type in document_types:
+            try:
+                urls = await self._fetch_archive_urls(
+                    exact_date=exact_date, document_types=[document_type]
+                )
+                successful_types += 1
+                for url in urls:
+                    archives.setdefault(url, document_type)
+            except (ConnectorError, EisClientError) as exc:
+                errors.append(f"{document_type}: {exc}")
+                logger.warning("[eis223] не удалось получить тип протокола %s: %s", document_type, exc)
+
+        if successful_types == 0 and errors:
+            raise ConnectorUnavailableError("; ".join(errors))
+
+        protocols: list[dict] = []
+        for url, document_type in archives.items():
+            try:
+                response = await self.client.download(url)
+                if response.status_code != 200:
+                    logger.error("[eis223] архив протоколов %s вернул HTTP %s", url, response.status_code)
+                    continue
+                with zipfile.ZipFile(io.BytesIO(response.body)) as archive:
+                    for name in archive.namelist():
+                        if not name.lower().endswith(".xml"):
+                            continue
+                        try:
+                            protocols.append(
+                                _parse_223_protocol_xml(
+                                    archive.read(name), source_document_type=document_type
+                                )
+                            )
+                        except ConnectorError as exc:
+                            logger.warning("[eis223] пропущен протокол %s: %s", name, exc)
+            except (EisClientError, zipfile.BadZipFile) as exc:
+                logger.error("[eis223] не удалось скачать/разобрать архив протоколов %s: %s", url, exc)
+
+        return protocols
+
     async def _download_and_parse_archive(self, url: str) -> list[RawTenderCard]:
         response = await self.client.download(url)
         if response.status_code != 200:
@@ -460,10 +883,47 @@ class Eis223Connector(BaseConnector):
         self._require_config()
         exact_date = self._exact_date_for(since)
 
-        try:
-            archive_urls = await self._fetch_archive_urls(exact_date=exact_date)
-        except EisClientError as exc:
-            raise ConnectorUnavailableError(str(exc)) from exc
+        document_types = self.settings.eis_document_types_223
+        if not document_types:
+            raise ConnectorUnavailableError("Не настроены documentType223 для извещений")
+
+        # Каждый тип документа запрашиваем отдельно: временная ошибка одного
+        # типа не должна блокировать загрузку извещений остальных типов.
+        archive_urls: list[str] = []
+        errors: list[str] = []
+        successful_types = 0
+        for document_type in document_types:
+            try:
+                urls = await self._fetch_archive_urls(
+                    exact_date=exact_date,
+                    document_types=[document_type],
+                )
+                successful_types += 1
+                archive_urls.extend(urls)
+            except (ConnectorError, EisClientError) as exc:
+                errors.append(f"{document_type}: {exc}")
+                logger.warning(
+                    "[eis223] тип извещения %s за %s пропущен: %s",
+                    document_type,
+                    exact_date,
+                    exc,
+                )
+
+        if successful_types == 0 and errors:
+            raise ConnectorUnavailableError(
+                "Не удалось получить ни один тип извещений 223-ФЗ: " + "; ".join(errors)
+            )
+        if errors:
+            logger.warning(
+                "[eis223] частичная загрузка за %s: успешно типов %d/%d; ошибки: %s",
+                exact_date,
+                successful_types,
+                len(document_types),
+                "; ".join(errors),
+            )
+
+        # Один и тот же архив может быть возвращён несколькими типами ЕИС.
+        archive_urls = list(dict.fromkeys(archive_urls))
 
         refs: list[RawTenderRef] = []
         self._card_cache.clear()
@@ -502,9 +962,10 @@ class Eis223Connector(BaseConnector):
         # _parse_223_notification_xml) — здесь, и только здесь, разбираем их
         # в настоящие date/datetime для реальных колонок модели Tender.
         publish_dt = _parse_dt(data.get("publish_date_raw"))
-        submission_end_date = _parse_dt(data.get("submission_end_date_raw"))
-        submission_start_date = _parse_dt(data.get("submission_start_date_raw"))
-        procedure_date = _parse_dt(data.get("procedure_date_raw"))
+        submission_end_date, submission_end_date_has_time = _parse_date_with_time_flag(data.get("submission_end_date_raw"))
+        submission_start_date, submission_start_date_has_time = _parse_date_with_time_flag(data.get("submission_start_date_raw"))
+        procedure_date, procedure_date_has_time = _parse_date_with_time_flag(data.get("procedure_date_raw"))
+        results_date, results_date_has_time = _parse_date_with_time_flag(data.get("results_date_raw"))
 
         procedure_type = (
             ProcedureType(data.get("procedure_type")) if data.get("procedure_type") else ProcedureType.OTHER
@@ -514,6 +975,8 @@ class Eis223Connector(BaseConnector):
         return {
             "title": (data.get("subject") or "")[:1024] or card.external_id,
             "subject": data.get("subject") or "",
+            "procurement_category": data.get("procurement_category"),
+            "procurement_direction": data.get("procurement_direction"),
             "law": TenderLaw.FZ_223,
             "procedure_type": procedure_type,
             "status": status,
@@ -521,15 +984,21 @@ class Eis223Connector(BaseConnector):
             "currency": data.get("currency") or "RUB",
             "publish_date": publish_dt.date() if publish_dt else None,
             "submission_start_date": submission_start_date,
+            "submission_start_date_has_time": submission_start_date_has_time,
             "submission_end_date": submission_end_date,
+            "submission_end_date_has_time": submission_end_date_has_time,
             "procedure_date": procedure_date,
-            # submissionCloseDateTime/summingupDateTime приходят готовым
-            # полным datetime (реальное время, не только дата) — в отличие от
-            # 44-ФЗ has_time=True ставится напрямую, без эвристик (см.
-            # докстринг модуля, п.4).
-            "procedure_date_has_time": procedure_date is not None,
+            "procedure_date_has_time": procedure_date_has_time,
+            "results_date": results_date,
+            "results_date_has_time": results_date_has_time,
             "region": data.get("region"),
             "delivery_address": data.get("delivery_address"),
+            "delivery_region": data.get("delivery_region"),
+            "sme_only": data.get("sme_only"),
+            "sme_participation_mode": data.get("sme_participation_mode"),
+            "participant_requirements": data.get("participant_requirements"),
+            "national_regime": data.get("national_regime"),
+            "national_regime_known": data.get("national_regime_known"),
             "okpd2": data.get("okpd2"),
             "contact_person": data.get("contact_person"),
             "contact_phone": data.get("contact_phone"),

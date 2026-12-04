@@ -22,7 +22,15 @@ class Settings(BaseSettings):
     # на реальном сервере 2026-11-18, см. app/connectors/eis.py.
     eis_org_region: str = ""
     eis_subsystem_type: str = "PRIZ"  # подсистема размещения извещений (сами тендеры)
-    eis_document_type44: str = "epNotificationEF2020"  # тип документа 44-ФЗ: извещение об эл. аукционе
+    eis_document_type44: str = "epNotificationEF2020"  # legacy fallback for older deployments
+    # Все основные виды конкурентных извещений 44-ФЗ. У ЕИС разные типы
+    # XML-документов для аукциона, конкурса, котировок и предложений.
+    eis_document_types44: list[str] = [
+        "epNotificationEF2020",
+        "epNotificationOK2020",
+        "epNotificationZK2020",
+        "epNotificationEP2020",
+    ]
 
     # 223-ФЗ — тот же сервис getDocsIP/getDocsByOrgRegion, тот же токен/регион,
     # что и выше, но subsystemType=RI223 (реестр извещений 223-ФЗ) и выбор
@@ -33,12 +41,76 @@ class Settings(BaseSettings):
     # не только СМП" в справочнике не оказалось — честно перебираем все
     # найденные актуальные коды, а не один, чтобы не терять закупки.
     eis_subsystem_type_223: str = "RI223"
+
+    # ПП РФ № 615 — самостоятельная подсистема ЕИС PPRF615. Коды извещений
+    # подтверждены в nsiDocumentTypes; используют тот же SOAP/GOST-транспорт.
+    eis_subsystem_type_615: str = "PPRF615"
+    eis_document_types_615: list[str] = [
+        "pprf615NotificationEF",
+        "pprf615NotificationPO",
+    ]
     eis_document_types_223: list[str] = [
         "purchaseNotice",
         "purchaseNoticeAESMBO",
         "purchaseNoticeKESMBO",
         "purchaseNoticeZKESMBO",
         "purchaseNoticeZPESMBO",
+    ]
+
+    # Актуальные публичные документы протоколов из реального справочника
+    # nsiDocumentTypes223 (RI223, distributedPublicly=true, actual=true).
+    # Перебираются отдельно от извещений: один getDocsByOrgRegion-запрос
+    # принимает только один documentType223.
+    eis_document_types_223_protocols: list[str] = [
+        "purchaseProtocolEvasionAESMBO",
+        "purchaseProtocolRZZKESMBO",
+        "purchaseProtocolRejectionZKESMBO",
+        "purchaseProtocolRZOA",
+        "purchaseProtocolCollationAESMBO",
+        "purchaseProtocolSummingupZPESMBO",
+        "purchaseProtocolRZOK",
+        "purchaseProtocolRZ2AE94FZ",
+        "purchaseProtocolEvasionZKESMBO",
+        "purchaseProtocolVK",
+        "purchaseProtocolZRPZZPESMBO",
+        "purchaseProtocolSummingupKESMBO",
+        "purchaseProtocolRZ1AESMBO",
+        "purchaseProtocolFCDZPESMBO",
+        "purchaseProtocolCCZKESMBO",
+        "purchaseProtocolPAAE",
+        "purchaseProtocolRZ1AE94FZ",
+        "purchaseProtocolRZ2AESMBO",
+        "purchaseProtocolFCODZPESMBO",
+        "purchaseProtocolAdditionalCollationKESMBO",
+        "purchaseProtocolRZ1ZPESMBO",
+        "purchaseProtocol",
+        "purchaseProtocolFKVOKESMBO",
+        "purchaseProtocolSummingupAESMBO",
+        "purchaseProtocolRejectionKESMBO",
+        "purchaseProtocolRZ1KESMBO",
+        "purchaseProtocolFCDKESMBO",
+        "purchaseProtocolSummingupZKESMBO",
+        "purchaseProtocolCCKESMBO",
+        "purchaseProtocolCCAESMBO",
+        "purchaseProtocolRejectionZPESMBO",
+        "purchaseProtocolPAAE94FZ",
+        "purchaseProtocolRZ2ZPESMBO",
+        "purchaseProtocolCCZPESMBO",
+        "purchaseProtocolFCODKESMBO",
+        "purchaseProtocolZRPZZKESMBO",
+        "purchaseProtocolZRPZKESMBO",
+        "protocolLotAllocation",
+        "purchaseProtocolOSZ",
+        "purchaseProtocolRZ2KESMBO",
+        "purchaseProtocolRejectionAESMBO",
+        "purchaseProtocolPAOA",
+        "purchaseProtocolZK",
+        "purchaseProtocolRZAE",
+        "protocolCancellation",
+        "purchaseProtocolZRPZAESMBO",
+        "purchaseProtocolEvasionZPESMBO",
+        "purchaseProtocolEvasionKESMBO",
+        "purchaseProtocolPAEP",
     ]
 
     # JWT. jwt_secret ОБЯЗАТЕЛЬНО переопределяется своим значением в .env для

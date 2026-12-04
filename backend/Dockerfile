@@ -2,6 +2,15 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
+# Runtime dependencies for PDF rendering/OCR and legacy binary Word documents.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        antiword \
+        poppler-utils \
+        tesseract-ocr \
+        tesseract-ocr-rus \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 

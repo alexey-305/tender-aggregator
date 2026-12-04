@@ -19,21 +19,19 @@ frontend/src/constants/workboard.js), Tender.status — статус самой 
 «Подача заявок» ... Сейчас все такие закупки ошибочно попадают в «Аукцион»."
 
 Правило теперь:
-- WON/LOST/DECLINED всегда "contract" — пользователь сам решил, что заявочный
-  этап для этой закупки закрыт, независимо от дедлайна подачи.
+- WON переводит закупку в "contract" — это прямо соответствует правилу
+  пользователя о переходе в "Подписание контракта" после победы.
+- LOST/DECLINED не относятся ни к подаче заявок, ни к аукциону, ни к
+  подписанию контракта; они остаются в рабочей доске, но не включаются в
+  три агрегированные этапные плашки.
 - ANALYSIS/APPROVAL/PREPARING_BID (а также устаревшие NEW/REVIEW — см.
   frontend/src/constants/workboard.js) — всегда "applications", даже если
   дедлайн уже прошёл. Это осознанный ручной статус пользователя ("ещё
   готовлю/согласовываю заявку"), и дедлайн сам по себе не повод тихо
   переносить карточку в другую вкладку без участия пользователя.
-- SUBMITTED ("Подана") — единственный нетерминальный статус, для которого
-  дедлайн действительно имеет значение: заявка уже отправлена, и после
-  закрытия приёма заявок закупка объективно переходит в стадию аукциона.
-  Если дедлайн ещё не наступил — остаётся "applications" (тот же канбан,
-  колонка "Подана").
-- если по каким-то причинам дедлайна нет (Tender.submission_end_date is
-  None) — SUBMITTED тоже остаётся "applications": переносить в "auction"
-  без реального дедлайна означало бы гадать.
+- SUBMITTED ("Подана") сразу относится к этапу "auction" — это ручное
+  действие пользователя, подтверждающее отправку заявки. Дата аукциона
+  используется для напоминаний, но не задерживает переход на этап.
 
 Никакой фоновой задачи/миграции статуса это не требует: stage пересчитывается
 на лету при каждом ответе API, поэтому не может "зависнуть" устаревшим.
@@ -41,32 +39,16 @@ frontend/src/constants/workboard.js), Tender.status — статус самой 
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
 from app.models import SavedTender, WorkboardStatus
 
-TERMINAL_STATUSES = frozenset({WorkboardStatus.WON, WorkboardStatus.LOST, WorkboardStatus.DECLINED})
-
-Stage = str  # "applications" | "auction" | "contract"
+Stage = str | None  # "applications" | "auction" | "contract" | None
 
 
 def compute_stage(saved: SavedTender) -> Stage:
-    if saved.status in TERMINAL_STATUSES:
+    if saved.status == WorkboardStatus.WON:
         return "contract"
-
-    if saved.status != WorkboardStatus.SUBMITTED:
-        # Статус явно говорит "ещё готовлю заявку" — дедлайн не переопределяет
-        # ручной выбор пользователя.
-        return "applications"
-
-    deadline = saved.tender.submission_end_date if saved.tender is not None else None
-    if deadline is not None:
-        # Дедлайны из источников (ЕИС и т.п.) приходят timezone-aware; на
-        # случай наивного datetime (ручное создание в тестах/скриптах)
-        # честно считаем его UTC, а не падаем на сравнении naive/aware.
-        if deadline.tzinfo is None:
-            deadline = deadline.replace(tzinfo=timezone.utc)
-        if deadline <= datetime.now(timezone.utc):
-            return "auction"
-
+    if saved.status in {WorkboardStatus.LOST, WorkboardStatus.DECLINED}:
+        return None
+    if saved.status == WorkboardStatus.SUBMITTED:
+        return "auction"
     return "applications"

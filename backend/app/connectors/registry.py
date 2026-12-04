@@ -11,10 +11,12 @@ from __future__ import annotations
 from app.connectors.base import BaseConnector
 from app.connectors.eis import EisConnector
 from app.connectors.eis223 import Eis223Connector
+from app.connectors.eis615 import Eis615Connector
 
 CONNECTORS: dict[str, type[BaseConnector]] = {
     "eis": EisConnector,
     "eis223": Eis223Connector,
+    "eis615": Eis615Connector,
 }
 
 

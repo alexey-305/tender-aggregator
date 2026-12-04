@@ -22,7 +22,7 @@ export default function FilterBar({ filters, onChange, view, onViewChange }) {
       <input
         className="filter-bar__search"
         type="text"
-        placeholder="Поиск по предмету закупки…"
+        placeholder="Поиск по закупке и тексту документов…"
         value={filters.q || ""}
         onChange={set("q")}
       />

@@ -24,6 +24,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -33,11 +34,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.connectors.base import RawTenderCard
 from app.models import (
+    AccountMember,
     ChangeKind,
     ElectronicPlatform,
+    Notification,
+    NotificationChannel,
     Organization,
     OrganizationRole,
+    ParticipantResult,
     Tender,
+    TenderParticipant,
     TenderChange,
     TenderDocument,
     TenderLot,
@@ -45,9 +51,99 @@ from app.models import (
     TenderProtocol,
     TenderSource,
     TenderVersion,
+    TenderFavorite,
 )
 
-TRACKED_FIELDS = ("title", "subject", "nmck", "region", "submission_end_date", "status")
+_WATCH_FIELD_LABELS = {
+    "title": "название закупки",
+    "subject": "предмет закупки",
+    "procurement_category": "категория предмета закупки",
+    "procurement_direction": "направление закупки",
+    "sme_participation_mode": "условия участия субъектов МСП",
+    "national_regime": "национальный режим",
+    "national_regime_known": "определённость сведений о национальном режиме",
+    "national_regime_basis": "нормативное основание национального режима",
+    "nmck": "НМЦК",
+    "region": "регион заказчика",
+    "delivery_region": "регион поставки",
+    "delivery_address": "место поставки",
+    "submission_end_date": "срок подачи заявок",
+    "procedure_date": "дата процедуры",
+    "results_date": "дата подведения итогов",
+    "status": "статус закупки",
+    "final_price": "цена контракта",
+    "participants_count": "количество участников",
+    "winner_organization": "победитель закупки",
+    "participant_requirements": "требования к участникам",
+    "advantages": "преимущества",
+    "payment_terms": "условия оплаты",
+    "payment_after_delivery_days": "срок оплаты после поставки",
+    "advance_percent": "аванс",
+    "bid_security_amount": "обеспечение заявки",
+    "contract_security_amount": "обеспечение контракта",
+    "bid_security_required": "наличие обеспечения заявки",
+    "contract_security_required": "наличие обеспечения контракта",
+    "independent_guarantee_required": "независимая гарантия",
+    "bid_security_form": "форма обеспечения заявки",
+    "contract_security_form": "форма обеспечения контракта",
+    "bid_security_percent": "процент обеспечения заявки",
+    "contract_security_percent": "процент обеспечения контракта",
+    "document": "документация",
+    "lot_added": "позиции закупки",
+    "protocol": "итоговый протокол",
+}
+
+
+async def _notify_favorite_watchers(
+    session: AsyncSession, *, tender_id: uuid.UUID, changed_items: list[str]
+) -> int:
+    """Создаёт account-scoped уведомления для всех участников, наблюдающих за закупкой."""
+    labels = list(dict.fromkeys(item for item in changed_items if item))
+    if not labels:
+        return 0
+    account_ids = set(
+        (
+            await session.execute(
+                select(TenderFavorite.account_id).where(TenderFavorite.tender_id == tender_id)
+            )
+        ).scalars().all()
+    )
+    if not account_ids:
+        return 0
+    members = (
+        await session.execute(select(AccountMember).where(AccountMember.account_id.in_(account_ids)))
+    ).scalars().all()
+    if not members:
+        return 0
+    body = "Изменились сведения: " + ", ".join(labels) + "."
+    for member in members:
+        session.add(
+            Notification(
+                account_id=member.account_id,
+                user_id=member.user_id,
+                channel=NotificationChannel.INTERNAL,
+                title="Обновление закупки в наблюдении",
+                body=body,
+                related_tender_id=tender_id,
+            )
+        )
+    return len(members)
+
+
+TRACKED_FIELDS = (
+    "title", "subject", "procurement_category", "procurement_direction",
+    "sme_participation_mode", "national_regime", "national_regime_known", "national_regime_basis", "nmck", "region", "submission_end_date", "status",
+    "procedure_type", "procedure_date", "results_date", "okpd2",
+    "delivery_address", "delivery_region", "participant_requirements", "advantages",
+    "bid_security_amount", "contract_security_amount", "bid_security_required",
+    "contract_security_required", "independent_guarantee_required",
+    "bid_security_form", "contract_security_form",
+    "bid_security_percent", "contract_security_percent",
+    "submission_end_date_has_time", "procedure_date_has_time", "results_date_has_time",
+    "advance_percent", "sme_only", "national_regime", "national_regime_known",
+    "national_regime_basis", "payment_terms",
+    "payment_after_delivery_days", "source_url",
+)
 
 
 @dataclass
@@ -172,18 +268,26 @@ async def upsert_tender_from_card(
         result = await session.execute(select(Tender).where(Tender.registry_number == card.registry_number))
         tender = result.scalar_one_or_none()
 
+    before_snapshot: dict = {}
     if tender is None:
         tender = Tender(registry_number=card.registry_number or f"{source_code}:{card.external_id}", **defaults)
         session.add(tender)
         await session.flush()
         created = True
-        changed_fields = list(defaults.keys())
+        changed_fields = [field for field in TRACKED_FIELDS if getattr(tender, field, None) is not None]
     else:
-        before = _snapshot(tender)
+        before_snapshot = _snapshot(tender)
+        before = before_snapshot
         for field, value in defaults.items():
-            setattr(tender, field, value)
+            # A missing value in a source payload is not evidence that the
+            # previously known value disappeared. Keep the last known fact;
+            # explicit negative values (False/0/empty string) remain writable.
+            if value is not None:
+                setattr(tender, field, value)
         after = _snapshot(tender)
         changed_fields = [f for f in TRACKED_FIELDS if before.get(f) != after.get(f)]
+
+    watch_changes = [_WATCH_FIELD_LABELS.get(field, field) for field in changed_fields]
 
     if origin is None:
         is_first_origin = (
@@ -218,71 +322,109 @@ async def upsert_tender_from_card(
                     tender_id=tender.id,
                     kind=ChangeKind.CREATED if created else ChangeKind.FIELD_UPDATED,
                     field_name=field,
-                    new_value=str(getattr(tender, field)),
+                    old_value=before_snapshot.get(field),
+                    new_value=_snapshot(tender).get(field),
                     source_id=source.id,
                 )
             )
 
     if card.documents:
-        await _sync_documents(session, tender_id=tender.id, documents=card.documents)
+        added_documents = await _sync_documents(session, tender_id=tender.id, documents=card.documents)
+        watch_changes.extend(f"добавлен документ: {name}" for name in added_documents)
 
     if card.lots:
-        await _sync_lots(session, tender_id=tender.id, lots=card.lots)
+        lot_change_messages = await _sync_lots(session, tender_id=tender.id, lots=card.lots)
+        watch_changes.extend(lot_change_messages)
+
+    if not created and watch_changes:
+        await _notify_favorite_watchers(session, tender_id=tender.id, changed_items=watch_changes)
 
     await session.flush()
     return UpsertResult(tender=tender, created=created, changed_fields=changed_fields)
 
 
-async def _sync_documents(session: AsyncSession, *, tender_id: uuid.UUID, documents: list[dict]) -> None:
-    """
-    Создаёт TenderDocument по каждому вложению из card.documents (сейчас
-    реально заполняет только коннектор ЕИС — attachmentsInfo из извещения,
-    см. app/connectors/eis.py:_parse_attachments). Идемпотентно по
-    (tender_id, file_url): при повторном заборе того же извещения (новая
-    версия в ЕИС) не плодит дубликаты документов с тем же URL.
-
-    extracted_text/is_indexed намеренно не заполняются здесь — это задача
-    OCR-пайплайна (app/services/document_text.py + Celery-задача
-    process_document_task), которому для реальной работы нужно скачать файл
-    по url; сам факт существования документа и его метаданные (имя, тип,
-    размер) полезны уже сейчас, до скачивания.
-    """
-    existing_urls = {
-        row[0]
-        for row in (
-            await session.execute(
-                select(TenderDocument.file_url).where(TenderDocument.tender_id == tender_id)
-            )
-        ).all()
-    }
-    for doc in documents:
-        if doc["url"] in existing_urls:
-            continue
-        session.add(
-            TenderDocument(
-                tender_id=tender_id,
-                file_name=doc["file_name"],
-                file_url=doc["url"],
-                document_type=doc.get("doc_kind_name"),
-            )
+async def _sync_documents(session: AsyncSession, *, tender_id: uuid.UUID, documents: list[dict]) -> list[str]:
+    """Сохраняет новые вложения и версии, включая изменения метаданных по прежнему URL."""
+    existing_docs = (
+        await session.execute(
+            select(TenderDocument).where(TenderDocument.tender_id == tender_id)
         )
+    ).scalars().all()
+    existing_by_url: dict[str, TenderDocument] = {}
+    latest_by_name: dict[str, TenderDocument] = {}
+    for row in existing_docs:
+        by_url = existing_by_url.get(row.file_url)
+        if by_url is None or row.version_number > by_url.version_number:
+            existing_by_url[row.file_url] = row
+        key = (row.file_name or "").strip().casefold()
+        current = latest_by_name.get(key)
+        if current is None or row.version_number > current.version_number:
+            latest_by_name[key] = row
 
+    added_names: list[str] = []
+    for doc in documents:
+        url = doc.get("url")
+        file_name = doc.get("file_name") or "Документ без названия"
+        if not url:
+            continue
 
-async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[dict]) -> None:
+        source_size = doc.get("file_size")
+        source_date = doc.get("doc_date")
+        source_description = doc.get("doc_description")
+        same_url = existing_by_url.get(url)
+        if same_url is not None:
+            metadata_changed = (
+                (source_size is not None and same_url.source_file_size != source_size)
+                or (source_date is not None and same_url.source_document_date != source_date)
+                or (source_description is not None and same_url.source_description != source_description)
+                or file_name != same_url.file_name
+            )
+            if not metadata_changed:
+                continue
+            previous = same_url
+        else:
+            previous = latest_by_name.get(file_name.strip().casefold())
+
+        version_number = (previous.version_number + 1) if previous else 1
+        if previous is not None:
+            previous.is_current = False
+
+        new_document = TenderDocument(
+            id=uuid.uuid4(),
+            tender_id=tender_id,
+            file_name=file_name,
+            file_url=url,
+            document_type=doc.get("doc_kind_name"),
+            version_number=version_number,
+            previous_version_id=previous.id if previous else None,
+            is_current=True,
+            source_file_size=source_size,
+            source_document_date=source_date,
+            source_description=source_description,
+        )
+        session.add(new_document)
+        session.add(TenderChange(
+            tender_id=tender_id,
+            kind=ChangeKind.DOCUMENT_ADDED,
+            field_name="document_version" if previous else "document",
+            old_value=f"v{previous.version_number}" if previous else None,
+            new_value=f"v{version_number}: {file_name}",
+        ))
+        existing_by_url[url] = new_document
+        latest_by_name[file_name.strip().casefold()] = new_document
+        added_names.append(file_name)
+    return added_names
+
+async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[dict]) -> list[str]:
     """
-    Создаёт TenderLot по каждой позиции закупки из card.lots (сейчас реально
-    заполняет только коннектор ЕИС — purchaseObjectsInfo/
-    notDrugPurchaseObjectsInfo из извещения, см.
-    app/connectors/eis.py:_parse_purchase_objects). Это не "лоты" в смысле
-    223-ФЗ, а построчные позиции одной закупки 44-ФЗ — модель TenderLot уже
-    существовала и подошла без изменений схемы.
+    Сохраняет TenderLot по каждой позиции/лоту из card.lots. Для 44-ФЗ это
+    строки purchaseObjectsInfo, для 223-ФЗ — верхний уровень lots/lotData;
+    вложенные lotItems 223-ФЗ хранятся в TenderLot.items как отдельный список
+    с нормализованными полями и исходным XML-представлением.
 
-    Идемпотентно по (tender_id, lot_number): при повторном заборе того же
-    извещения не плодит дубликаты позиций. Если ЕИС в новой версии извещения
-    изменит сами позиции (не только количество записей) — это уже реальное
-    расхождение, которое честнее показать как отдельную задачу на будущее
-    (обновление state существующих строк), а не молча перезаписывать то, что
-    могло быть вручную помечено пользователем.
+    Идемпотентно по (tender_id, lot_number): повторный sync не создаёт
+    дубликаты. При изменении вложенного состава lotItems обновляет JSON и
+    добавляет запись TenderChange.
     """
     existing_numbers = {
         row[0]
@@ -290,35 +432,218 @@ async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[
             await session.execute(select(TenderLot.lot_number).where(TenderLot.tender_id == tender_id))
         ).all()
     }
+    added_lots: list[str] = []
     for lot in lots:
         if lot["lot_number"] in existing_numbers:
+            existing = (await session.execute(
+                select(TenderLot).where(
+                    TenderLot.tender_id == tender_id,
+                    TenderLot.lot_number == lot["lot_number"],
+                )
+            )).scalar_one_or_none()
+            if existing is not None:
+                changed_labels: list[str] = []
+                for field, label in (
+                    ("subject", "предмет"),
+                    ("procurement_category", "категория"),
+                    ("nmck", "НМЦК"),
+                    ("okpd2", "ОКПД2"),
+                    ("ktru", "КТРУ"),
+                    ("quantity", "количество"),
+                    ("unit", "единица измерения"),
+                ):
+                    value = lot.get(field)
+                    if value is not None and getattr(existing, field) != value:
+                        old_value = getattr(existing, field)
+                        setattr(existing, field, value)
+                        session.add(TenderChange(
+                            tender_id=tender_id,
+                            kind=ChangeKind.FIELD_UPDATED,
+                            field_name=f"lot_{field}_updated",
+                            old_value=str(old_value) if old_value is not None else None,
+                            new_value=str(value),
+                        ))
+                        changed_labels.append(label)
+
+                # Для 223-ФЗ один лот может включать несколько lotItems.
+                # Обновляем полный состав и отражаем его в истории изменений.
+                if lot.get("items") is not None and existing.items != lot["items"]:
+                    existing.items = lot["items"]
+                    session.add(TenderChange(
+                        tender_id=tender_id,
+                        kind=ChangeKind.FIELD_UPDATED,
+                        field_name="lot_items_updated",
+                        new_value=f"{lot['lot_number']}: обновлён состав позиций ({len(lot['items'])})",
+                    ))
+                    changed_labels.append("состав товарных позиций")
+
+                if changed_labels:
+                    added_lots.append(
+                        f"обновлена позиция {lot['lot_number']}: " + ", ".join(changed_labels)
+                    )
             continue
         session.add(
             TenderLot(
                 tender_id=tender_id,
                 lot_number=lot["lot_number"],
                 subject=lot["subject"],
+                procurement_category=lot.get("procurement_category"),
                 nmck=lot.get("nmck"),
                 okpd2=lot.get("okpd2"),
                 ktru=lot.get("ktru"),
                 quantity=lot.get("quantity"),
                 unit=lot.get("unit"),
+                items=lot.get("items"),
             )
         )
+        session.add(TenderChange(
+            tender_id=tender_id,
+            kind=ChangeKind.FIELD_UPDATED,
+            field_name="lot_added",
+            new_value=f"{lot['lot_number']}: {lot['subject']}",
+        ))
+        existing_numbers.add(lot["lot_number"])
+        added_lots.append(f"добавлена позиция {lot['lot_number']}: {lot['subject']}")
+    return added_lots
+
+
+
+def _organization_text(value) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
+async def _sync_protocol_participants(
+    session: AsyncSession, *, tender: Tender, protocol: dict
+) -> None:
+    """Создаёт агрегированные связи поставщиков из раскрытых полей XML 223-ФЗ.
+
+    В одной закупке участник может подать заявки по нескольким лотам.
+    tender_participants хранит одну строку на организацию и закупку, а
+    подробности по каждому лоту остаются в TenderProtocol.applications.
+    """
+    grouped: dict[str, dict] = {}
+    is_final = protocol.get("is_final") is True
+    for application in protocol.get("applications") or []:
+        supplier = application.get("supplier") or {}
+        if not isinstance(supplier, dict):
+            continue
+        supplier = supplier.get("mainInfo") if isinstance(supplier.get("mainInfo"), dict) else supplier
+        inn = str(supplier.get("inn") or "").strip()
+        name = str(supplier.get("name") or supplier.get("fullName") or supplier.get("shortName") or "").strip()
+        if not name or not (len(inn) in (10, 12) and inn.isdigit()):
+            # Не создаём организацию с выдуманным названием или неполным ИНН.
+            continue
+
+        record = grouped.setdefault(inn, {
+            "supplier": supplier,
+            "prices": [],
+            "ranks": [],
+            "is_winner": False,
+            "is_disqualified": False,
+            "is_lost": False,
+        })
+        price = next(
+            (application.get(key) for key in ("final_price", "price", "last_price") if application.get(key) is not None),
+            None,
+        )
+        if price is not None:
+            record["prices"].append(float(price))
+        if application.get("rating") is not None:
+            record["ranks"].append(int(application["rating"]))
+        winner = is_final and (
+            application.get("is_winner") is True
+            or (application.get("rating") == 1 and application.get("admitted") is True)
+        )
+        record["is_winner"] = record["is_winner"] or winner
+        record["is_disqualified"] = record["is_disqualified"] or application.get("admitted") is False
+        record["is_lost"] = record["is_lost"] or (
+            is_final and application.get("rating") is not None and application["rating"] > 1
+        )
+
+    winner_organization_ids: set[uuid.UUID] = set()
+    for inn, record in grouped.items():
+        supplier = record["supplier"]
+        organization_result = await session.execute(
+            select(Organization)
+            .where(Organization.inn == inn)
+            .order_by(Organization.created_at.asc())
+            .limit(1)
+        )
+        organization = organization_result.scalar_one_or_none()
+        if organization is None:
+            organization = Organization(
+                inn=inn,
+                name=str(supplier.get("name") or supplier.get("fullName") or supplier.get("shortName"))[:512],
+                full_name=str(supplier.get("fullName") or supplier.get("name") or "")[:4000] or None,
+                kpp=(_organization_text(supplier.get("kpp")) or "")[:9] or None,
+                ogrn=(_organization_text(supplier.get("ogrn")) or "")[:15] or None,
+                region=(_organization_text(supplier.get("region")) or "")[:128] or None,
+                legal_address=_organization_text(supplier.get("address") or supplier.get("legalAddress")),
+                role=OrganizationRole.SUPPLIER,
+            )
+            session.add(organization)
+            await session.flush()
+        else:
+            if organization.role == OrganizationRole.CUSTOMER:
+                organization.role = OrganizationRole.BOTH
+            if not organization.kpp and supplier.get("kpp"):
+                organization.kpp = _organization_text(supplier["kpp"])[:9]
+            if not organization.ogrn and supplier.get("ogrn"):
+                organization.ogrn = _organization_text(supplier["ogrn"])[:15]
+            if not organization.full_name and supplier.get("fullName"):
+                organization.full_name = str(supplier["fullName"])[:4000]
+
+        if record["is_winner"]:
+            result = ParticipantResult.WON
+            winner_organization_ids.add(organization.id)
+        elif record["is_lost"]:
+            result = ParticipantResult.LOST
+        elif record["is_disqualified"]:
+            result = ParticipantResult.DISQUALIFIED
+        else:
+            result = ParticipantResult.PENDING
+
+        bid_price = sum(record["prices"]) if record["prices"] else None
+        rank = min(record["ranks"]) if record["ranks"] else None
+        participant_result = await session.execute(
+            select(TenderParticipant)
+            .where(
+                TenderParticipant.tender_id == tender.id,
+                TenderParticipant.organization_id == organization.id,
+            )
+            .limit(1)
+        )
+        participant = participant_result.scalar_one_or_none()
+        if participant is None:
+            session.add(TenderParticipant(
+                tender_id=tender.id,
+                organization_id=organization.id,
+                bid_price=bid_price,
+                rank=rank,
+                result=result,
+            ))
+        else:
+            if bid_price is not None:
+                participant.bid_price = bid_price
+            if rank is not None:
+                participant.rank = rank
+            if is_final or result != ParticipantResult.PENDING:
+                participant.result = result
+
+    # Одна карточка закупки может иметь несколько победителей по разным
+    # лотам. Единственного winner_organization назначаем только если он один.
+    if is_final and len(winner_organization_ids) == 1:
+        tender.winner_organization_id = next(iter(winner_organization_ids))
+    elif is_final and len(winner_organization_ids) > 1:
+        tender.winner_organization_id = None
 
 
 async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None:
-    """
-    Применяет разобранный протокол подведения итогов (app.connectors.eis.
-    _parse_protocol_xml) к уже существующей закупке — находит Tender по
-    registry_number == protocol["purchase_number"] и honестно обновляет
-    только final_price/participants_count (это всё, что реально есть в
-    публичной версии протокола — без имён/ИНН победителя, см. комментарий
-    в _parse_protocol_xml). Протокол НЕ создаёт новую закупку — если
-    извещение ещё не синхронизировано, запись просто пропускается (и
-    сможет обновиться при следующем прогоне протоколов, раз сопоставление
-    идёт по purchase_number, а не по факту "создан ли уже Tender сейчас").
-    """
+    """Идемпотентно сохраняет протоколы 44-ФЗ/223-ФЗ и их приложения."""
     purchase_number = protocol.get("purchase_number")
     if not purchase_number:
         return None
@@ -328,50 +653,133 @@ async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None
     if tender is None:
         return None
 
+    protocol_type = protocol.get("protocol_type") or "final"
+    is_final = protocol.get("is_final") is True or protocol_type == "final" or "protocol_type" not in protocol
     changed = False
-    if protocol.get("final_price") is not None and tender.final_price != protocol["final_price"]:
+    watch_changes: list[str] = []
+
+    # Промежуточные протоколы, PAEP и отмены не должны перезаписывать
+    # итоговую цену/количество участников закупки.
+    if is_final and protocol.get("final_price") is not None and tender.final_price != protocol["final_price"]:
+        old_value = str(tender.final_price) if tender.final_price is not None else None
         tender.final_price = protocol["final_price"]
+        session.add(TenderChange(
+            tender_id=tender.id, kind=ChangeKind.FIELD_UPDATED,
+            field_name="final_price", old_value=old_value, new_value=str(protocol["final_price"]),
+        ))
+        watch_changes.append(_WATCH_FIELD_LABELS["final_price"])
         changed = True
+
     if (
-        protocol.get("participants_count") is not None
+        is_final
+        and protocol.get("participants_count") is not None
         and tender.participants_count != protocol["participants_count"]
     ):
+        old_value = str(tender.participants_count) if tender.participants_count is not None else None
         tender.participants_count = protocol["participants_count"]
+        session.add(TenderChange(
+            tender_id=tender.id, kind=ChangeKind.FIELD_UPDATED,
+            field_name="participants_count", old_value=old_value,
+            new_value=str(protocol["participants_count"]),
+        ))
+        watch_changes.append(_WATCH_FIELD_LABELS["participants_count"])
         changed = True
 
-    if changed:
-        await session.flush()
-
-    # Построчный протокол (состав комиссии + все заявки с местами/ценами) —
-    # отдельная строка TenderProtocol, по одной на (tender_id, protocol_type).
-    # Апсерт по этому ключу, чтобы повторный прогон --protocols не плодил
-    # дубликаты, а обновлял тот же протокол (например, если вышла новая
-    # версия документа).
-    protocol_type = "final"
-    existing = await session.execute(
-        select(TenderProtocol).where(
-            TenderProtocol.tender_id == tender.id, TenderProtocol.protocol_type == protocol_type
-        )
-    )
-    protocol_row = existing.scalar_one_or_none()
     protocol_date = _parse_protocol_dt(protocol.get("protocol_date"))
-    if protocol_row is None:
-        protocol_row = TenderProtocol(
-            tender_id=tender.id,
-            protocol_type=protocol_type,
-            protocol_number=protocol.get("protocol_number"),
-            published_at=protocol_date,
-            commission_members=protocol.get("commission_members") or [],
-            applications=protocol.get("applications") or [],
+    source_guid = protocol.get("source_document_guid")
+    if source_guid:
+        existing_result = await session.execute(
+            select(TenderProtocol).where(
+                TenderProtocol.tender_id == tender.id,
+                TenderProtocol.source_document_guid == source_guid,
+            )
         )
-        session.add(protocol_row)
     else:
-        protocol_row.protocol_number = protocol.get("protocol_number")
-        protocol_row.published_at = protocol_date
-        protocol_row.commission_members = protocol.get("commission_members") or []
-        protocol_row.applications = protocol.get("applications") or []
+        existing_result = await session.execute(
+            select(TenderProtocol).where(
+                TenderProtocol.tender_id == tender.id,
+                TenderProtocol.protocol_type == protocol_type,
+                TenderProtocol.protocol_number == protocol.get("protocol_number"),
+            ).order_by(TenderProtocol.published_at.desc()).limit(1)
+        )
+    protocol_row = existing_result.scalar_one_or_none()
 
-    await session.flush()
+    values = {
+        "protocol_type": protocol_type,
+        "protocol_number": protocol.get("protocol_number"),
+        "published_at": protocol_date,
+        "file_url": protocol.get("file_url") or (
+            (protocol.get("attachments") or [{}])[0].get("url")
+            if protocol.get("attachments") else None
+        ),
+        "source_document_type": protocol.get("source_document_type"),
+        "source_document_guid": source_guid,
+        "source_type_code": protocol.get("source_type_code"),
+        "source_type_name": protocol.get("source_type_name"),
+        "cancellation_reason": protocol.get("cancellation_reason"),
+        "cancellation_date": _parse_protocol_dt(protocol.get("cancellation_date")),
+        "attachments": protocol.get("attachments") or [],
+        "lots": protocol.get("lots") or [],
+        "raw_data": protocol.get("raw_data"),
+        "commission_members": protocol.get("commission_members") or [],
+        "applications": protocol.get("applications") or [],
+    }
+
+    old_protocol_value = None
+    if protocol_row is None:
+        protocol_row = TenderProtocol(tender_id=tender.id, **values)
+        session.add(protocol_row)
+        protocol_changed = True
+    else:
+        old_protocol_value = protocol_row.protocol_number or (
+            protocol_row.published_at.isoformat() if protocol_row.published_at else None
+        )
+        protocol_changed = any(getattr(protocol_row, key) != value for key, value in values.items())
+        for key, value in values.items():
+            setattr(protocol_row, key, value)
+
+    if protocol_type != "cancellation":
+        old_winner_id = tender.winner_organization_id
+        await _sync_protocol_participants(session, tender=tender, protocol=protocol)
+        if old_winner_id != tender.winner_organization_id:
+            old_winner = await session.get(Organization, old_winner_id) if old_winner_id else None
+            new_winner = (
+                await session.get(Organization, tender.winner_organization_id)
+                if tender.winner_organization_id else None
+            )
+            session.add(TenderChange(
+                tender_id=tender.id,
+                kind=ChangeKind.FIELD_UPDATED,
+                field_name="winner_organization",
+                old_value=old_winner.name if old_winner else None,
+                new_value=new_winner.name if new_winner else None,
+            ))
+            watch_changes.append(_WATCH_FIELD_LABELS["winner_organization"])
+            changed = True
+
+    # Вложения протокола становятся обычными документами закупки и проходят
+    # тот же конвейер извлечения текста/индексации, что и документы извещения.
+    attachments = protocol.get("attachments") or []
+    if attachments:
+        await _sync_documents(session, tender_id=tender.id, documents=attachments)
+
+    if protocol_changed:
+        watch_changes.append(_WATCH_FIELD_LABELS["protocol"])
+        session.add(TenderChange(
+            tender_id=tender.id,
+            kind=ChangeKind.FIELD_UPDATED,
+            field_name="protocol",
+            old_value=old_protocol_value,
+            new_value=protocol.get("protocol_number") or (
+                protocol_date.isoformat() if protocol_date else protocol_type
+            ),
+        ))
+
+    if watch_changes:
+        await _notify_favorite_watchers(session, tender_id=tender.id, changed_items=watch_changes)
+
+    if changed or protocol_changed or attachments:
+        await session.flush()
     return tender
 
 
@@ -379,6 +787,7 @@ def _parse_protocol_dt(value: str | None) -> datetime | None:
     if not value:
         return None
     try:
-        return datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(value)
+        return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
     except ValueError:
         return None

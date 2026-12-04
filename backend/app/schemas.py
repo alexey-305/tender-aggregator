@@ -3,11 +3,11 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from pydantic import EmailStr
 
-from app.models import AccountRole, OrganizationRole, ProcedureType, TenderLaw, TenderStatus, WorkboardStatus
+from app.models import AccountRole, ChangeKind, NotificationChannel, OrganizationRole, ProcedureType, TenderLaw, TenderStatus, WorkboardStatus
 
 
 class AccountOut(BaseModel):
@@ -89,6 +89,7 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
+    account_id: uuid.UUID | None = None
 
 
 class TokenResponse(BaseModel):
@@ -163,6 +164,15 @@ class TenderDocumentOut(BaseModel):
     document_type: str | None = None
     uploaded_at: datetime
     is_indexed: bool
+    extracted_text_preview: str | None = None
+    version_number: int = 1
+    previous_version_id: uuid.UUID | None = None
+    is_current: bool = True
+    content_sha256: str | None = None
+    source_file_size: int | None = None
+    source_document_date: str | None = None
+    source_description: str | None = None
+    processing_error: str | None = None
 
 
 class TenderLotOut(BaseModel):
@@ -171,23 +181,28 @@ class TenderLotOut(BaseModel):
     id: uuid.UUID
     lot_number: str
     subject: str
+    procurement_category: str | None = None
+    procurement_direction: str | None = None
     nmck: float | None = None
     okpd2: str | None = None
     ktru: str | None = None
     quantity: float | None = None
     unit: str | None = None
+    items: list[dict] | None = None
 
 
 class TenderBase(BaseModel):
     registry_number: str
     title: str
     subject: str
+    procurement_category: str | None = None
     law: TenderLaw
     procedure_type: ProcedureType = ProcedureType.OTHER
     nmck: float | None = None
     currency: str = "RUB"
     region: str | None = None
     submission_end_date: datetime | None = None
+    submission_end_date_has_time: bool = True
     publish_date: date | None = None
     okpd2: str | None = None
     ktru: str | None = None
@@ -221,6 +236,7 @@ class TenderOut(TenderBase):
     # TenderDetailOut только дублировала бы эти же поля без выгоды.
     description: str | None = None
     submission_start_date: datetime | None = None
+    submission_start_date_has_time: bool = True
     procedure_date: datetime | None = None
     # Дата подведения итогов — подтверждённое реальной страницей извещения
     # ЕИС поле, отдельное от procedure_date.
@@ -237,10 +253,31 @@ class TenderOut(TenderBase):
     contact_phone: str | None = None
     contact_email: str | None = None
     delivery_address: str | None = None
+    delivery_region: str | None = None
     participant_requirements: str | None = None
+    experience_required: bool | None = None
+    license_required: bool | None = None
+    additional_participant_requirements: bool | None = None
     advantages: str | None = None
     bid_security_amount: float | None = None
     contract_security_amount: float | None = None
+    bid_security_percent: float | None = None
+    contract_security_percent: float | None = None
+    bid_security_required: bool | None = None
+    contract_security_required: bool | None = None
+    independent_guarantee_required: bool | None = None
+    bid_security_form: str | None = None
+    contract_security_form: str | None = None
+    advance_percent: float | None = None
+    sme_only: bool | None = None
+    sme_participation_mode: str | None = None
+    national_regime: list[str] | None = None
+    national_regime_known: bool | None = None
+    national_regime_basis: str | None = None
+    national_regime_known: bool | None = None
+    national_regime_basis: str | None = None
+    payment_terms: str | None = None
+    payment_after_delivery_days: int | None = None
     # Прямая ссылка на страницу ЭТОЙ закупки в ЕИС (commonInfo/href) —
     # раньше извлекалась коннектором, но никогда не сохранялась в БД (мёртвый
     # код в RawTenderRef). Площадка — platform.url (см. ElectronicPlatformOut)
@@ -259,6 +296,7 @@ class TenderDocumentOut(BaseModel):
     file_url: str
     document_type: str | None = None
     is_indexed: bool
+    needs_reprocessing: bool = False
     # Текст отдаём целиком только через отдельный эндпоинт/поиск — здесь
     # усечённый превью, чтобы не раздувать список документов тендера.
     extracted_text_preview: str | None = None
@@ -272,11 +310,39 @@ class TenderProtocolOut(BaseModel):
     protocol_type: str
     protocol_number: str | None = None
     published_at: datetime | None = None
-    # Список словарей как есть из app.connectors.eis._parse_protocol_xml —
-    # см. комментарий в app/models/tender.py:TenderProtocol про честную
-    # структуру (обезличенные заявки, без организации/ФИО победителя).
+    source_document_type: str | None = None
+    source_document_guid: str | None = None
+    source_type_code: str | None = None
+    source_type_name: str | None = None
+    cancellation_reason: str | None = None
+    cancellation_date: datetime | None = None
+    file_url: str | None = None
+    attachments: list[dict] = []
+    lots: list[dict] = []
+    raw_data: dict | None = None
     commission_members: list[dict] = []
     applications: list[dict] = []
+
+
+class TenderChangeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    kind: ChangeKind
+    field_name: str
+    old_value: str | None = None
+    new_value: str | None = None
+    detected_at: datetime
+
+
+class DocumentMatchOut(BaseModel):
+    document_id: uuid.UUID
+    file_name: str
+    file_url: str
+    matched_term: str
+    match_type: Literal["literal", "synonym", "wordform"]
+    page_number: int | None = None
+    snippet: str
 
 
 class TenderListResponse(BaseModel):
@@ -285,12 +351,19 @@ class TenderListResponse(BaseModel):
     page: int
     page_size: int
     search_engine: str = "postgres"  # "opensearch" | "postgres" — честно, какой движок реально искал
+    # True when OpenSearch has more matches than its 10,000-result retrieval window.
+    search_limit_reached: bool = False
     # Ключ — str(tender_id), значение — фрагмент текста вложения с найденным
     # совпадением (с <em>-разметкой от OpenSearch). Непусто только когда
     # search_engine == "opensearch" и совпадение подсвечено в тексте
     # документа, а не в названии/предмете закупки — ILIKE-откат по Postgres
     # честно не умеет в подсветку, поэтому для него словарь всегда пуст.
     document_snippets: dict[str, str] = {}
+    # Ключ — id закупки; внутри — точный документ, найденное выражение,
+    # номер страницы PDF (если он извлечён) и контекст совпадения.
+    document_matches: dict[str, list[DocumentMatchOut]] = {}
+    # Оценка соответствия поисковому профилю по подтверждённым совпадениям.
+    relevance: dict[str, dict] = {}
 
 
 class SavedTenderCreate(BaseModel):
@@ -313,7 +386,19 @@ class SavedTenderOut(BaseModel):
     # Вычисляется app.services.workboard.compute_stage — не читается напрямую
     # из ORM-объекта (from_attributes здесь намеренно не используется), см.
     # роутер app/routers/saved_tenders.py.
-    stage: Literal["applications", "auction", "contract"]
+    stage: Literal["applications", "auction", "contract"] | None
+
+
+class NotificationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    channel: NotificationChannel
+    title: str
+    body: str | None = None
+    related_tender_id: uuid.UUID | None = None
+    is_read: bool
+    created_at: datetime
 
 
 class SearchTemplateBase(BaseModel):
@@ -323,6 +408,12 @@ class SearchTemplateBase(BaseModel):
 
 class SearchTemplateCreate(SearchTemplateBase):
     pass
+
+
+class SearchTemplateUpdate(BaseModel):
+    name: str | None = None
+    filters: dict | None = None
+    is_monitoring_active: bool | None = None
 
 
 class SearchTemplateOut(SearchTemplateBase):
@@ -387,6 +478,7 @@ class AIReportStructuredResult(BaseModel):
     risks: list[AIReportCitationItem]
     key_dates: list[AIReportDateItem]
     security: list[AIReportCitationItem]
+    financial_conditions: list[AIReportCitationItem]
 
 
 class AIReportOut(BaseModel):
@@ -394,6 +486,7 @@ class AIReportOut(BaseModel):
 
     id: uuid.UUID
     tender_id: uuid.UUID
+    account_id: uuid.UUID | None = None
     model_provider: str
     model_version: str
     structured_result: dict
@@ -412,3 +505,9 @@ class AIChatMessageOut(BaseModel):
 
 class AIChatMessageCreate(BaseModel):
     content: str
+
+
+
+class TenderExportRequest(BaseModel):
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=10000)
+    columns: list[str] = Field(default_factory=list, max_length=40)

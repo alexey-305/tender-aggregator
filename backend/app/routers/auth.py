@@ -65,9 +65,10 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Пользователь деактивирован")
 
-    membership_result = await db.execute(
-        select(AccountMember).where(AccountMember.user_id == user.id).order_by(AccountMember.created_at)
-    )
+    membership_stmt = select(AccountMember).where(AccountMember.user_id == user.id)
+    if payload.account_id is not None:
+        membership_stmt = membership_stmt.where(AccountMember.account_id == payload.account_id)
+    membership_result = await db.execute(membership_stmt.order_by(AccountMember.created_at))
     membership = membership_result.scalars().first()
     if membership is None:
         raise HTTPException(status_code=403, detail="Пользователь не состоит ни в одном аккаунте")
@@ -94,7 +95,9 @@ async def update_account_settings(
     подписание контракта) показывать — настройка на весь аккаунт, не на
     отдельного пользователя: команда работает с одной и той же доской.
     """
-    _, account, _membership = current
+    _, account, membership = current
+    if membership.role not in (AccountRole.OWNER, AccountRole.ADMIN):
+        raise HTTPException(status_code=403, detail="Изменять настройки аккаунта могут только владелец или администратор")
     if not payload.enabled_workboard_tabs:
         raise HTTPException(status_code=422, detail="Нужно оставить включённой хотя бы одну вкладку")
     if not payload.enabled_quick_statuses:
@@ -111,7 +114,7 @@ async def update_account_settings(
     return account
 
 
-@router.post("/members/invite", response_model=TokenResponse, status_code=201)
+@router.post("/members/invite", response_model=AccountMemberOut, status_code=201)
 async def invite_member(
     payload: InviteMemberRequest,
     db: AsyncSession = Depends(get_db),
@@ -126,6 +129,8 @@ async def invite_member(
     _, account, membership = current
     if membership.role not in (AccountRole.OWNER, AccountRole.ADMIN):
         raise HTTPException(status_code=403, detail="Приглашать участников могут только владелец или администратор")
+    if payload.role == AccountRole.OWNER or (payload.role == AccountRole.ADMIN and membership.role != AccountRole.OWNER):
+        raise HTTPException(status_code=403, detail="Назначать роль владельца или администратора может только владелец аккаунта")
 
     user_result = await db.execute(select(User).where(User.email == payload.email))
     invited_user = user_result.scalar_one_or_none()
@@ -143,11 +148,16 @@ async def invite_member(
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(status_code=409, detail="Пользователь уже состоит в этом аккаунте")
 
-    db.add(AccountMember(account_id=account.id, user_id=invited_user.id, role=payload.role))
+    invited_membership = AccountMember(account_id=account.id, user_id=invited_user.id, role=payload.role)
+    db.add(invited_membership)
     await db.commit()
 
-    token = create_access_token(user_id=invited_user.id, account_id=account.id)
-    return TokenResponse(access_token=token, account=account)
+    result = await db.execute(
+        select(AccountMember)
+        .where(AccountMember.id == invited_membership.id)
+        .options(selectinload(AccountMember.user))
+    )
+    return result.scalar_one()
 
 
 @router.get("/members", response_model=list[AccountMemberOut])
@@ -182,6 +192,9 @@ async def create_member(
     _, account, membership = current
     if membership.role not in (AccountRole.OWNER, AccountRole.ADMIN):
         raise HTTPException(status_code=403, detail="Добавлять пользователей могут только владелец или администратор")
+
+    if membership.role == AccountRole.ADMIN and payload.role != "member":
+        raise HTTPException(status_code=403, detail="Администратор может создавать только участников с ролью «Сотрудник»")
 
     existing = await db.execute(select(User).where(User.email == payload.email))
     if existing.scalar_one_or_none() is not None:

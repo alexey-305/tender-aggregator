@@ -7,6 +7,7 @@ const STATUS_LABELS = {
   completed: "Завершена",
   cancelled: "Отменена",
   failed: "Несостоявшаяся",
+  unknown: "Статус не определён",
 };
 
 const STATUS_CLASSES = {
@@ -15,6 +16,7 @@ const STATUS_CLASSES = {
   completed: "badge badge--green",
   cancelled: "badge badge--gray",
   failed: "badge badge--red",
+  unknown: "badge badge--gray",
 };
 
 export default function StatusBadge({ status }) {

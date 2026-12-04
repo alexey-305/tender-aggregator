@@ -9,6 +9,8 @@ import CalendarPage from "./pages/CalendarPage.jsx";
 import SearchTemplatesPage from "./pages/SearchTemplatesPage.jsx";
 import NmckPage from "./pages/NmckPage.jsx";
 import SettingsPage from "./pages/SettingsPage.jsx";
+import AnalyticsPage from "./pages/AnalyticsPage.jsx";
+import NotificationsPage from "./pages/NotificationsPage.jsx";
 import LoginPage from "./pages/LoginPage.jsx";
 import RegisterPage from "./pages/RegisterPage.jsx";
 
@@ -40,6 +42,8 @@ export default function App() {
                   <Route path="/favorites" element={<TendersPage forceView="table" favoritesOnly />} />
                   <Route path="/search-templates" element={<SearchTemplatesPage />} />
                   <Route path="/nmck" element={<NmckPage />} />
+                  <Route path="/analytics" element={<AnalyticsPage />} />
+                  <Route path="/notifications" element={<NotificationsPage />} />
                   <Route path="/settings" element={<SettingsPage />} />
                 </Routes>
               </Layout>

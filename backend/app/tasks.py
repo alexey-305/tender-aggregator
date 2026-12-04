@@ -16,13 +16,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timedelta, timezone
 
 from app.celery_app import celery_app
 from app.database import fresh_session
 from app.services.document_processing import process_pending_documents
 from app.services.notifications import run_notification_digests
 from app.services.search_monitoring import run_all_active_templates
-from app.sync import sync_all, sync_source
+from app.sync import sync_all, sync_source, sync_protocols
 
 logger = logging.getLogger("tasks")
 
@@ -77,3 +78,10 @@ async def _run_notification_digests() -> int:
 @celery_app.task(name="app.tasks.run_notification_digests_task")
 def run_notification_digests_task() -> int:
     return asyncio.run(_run_notification_digests())
+
+
+@celery_app.task(name="app.tasks.sync_223_protocols_task")
+def sync_223_protocols_task() -> None:
+    """Ежедневно забирает протоколы 223-ФЗ за вчера и сегодня."""
+    today = datetime.now(timezone.utc).date()
+    asyncio.run(sync_protocols("eis223", since_date=today - timedelta(days=1), until_date=today))

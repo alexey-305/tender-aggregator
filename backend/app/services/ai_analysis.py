@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -49,30 +50,67 @@ REPORT_SYSTEM_PROMPT = """\
   "requirements": [
     {"text": "конкретное требование к участнику/товару/услуге",
      "source_document_id": "<uuid документа, из которого это требование>",
+     "page_number": 2,
      "quote": "короткая дословная цитата-подтверждение из этого документа"}
   ],
   "risks": [
     {"text": "конкретный риск для участника (формулировки, допускающие \
 отклонение заявки, нестандартные сроки, завышенные требования к опыту и т.п.)",
      "source_document_id": "<uuid документа>",
+     "page_number": 2,
      "quote": "короткая дословная цитата-подтверждение"}
   ],
   "key_dates": [
     {"text": "что за дата/срок", "value": "дата или срок как написано в \
-документе", "source_document_id": "<uuid документа>", "quote": "цитата"}
+документе", "source_document_id": "<uuid документа>", "page_number": 2, "quote": "цитата"}
+  ],
+  "execution_conditions": [
+    {"type": "delivery | location | quality | warranty | acceptance | other",
+     "text": "сроки поставки, место исполнения, качество, гарантия или приёмка",
+     "source_document_id": "<uuid документа>",
+     "page_number": 2,
+     "quote": "дословная цитата"}
   ],
   "security": [
     {"text": "требование по обеспечению заявки/контракта (сумма, форма)",
-     "source_document_id": "<uuid документа>", "quote": "цитата"}
+     "source_document_id": "<uuid документа>", "page_number": 2, "quote": "цитата"}
+  ],
+  "financial_conditions": [
+    {"type": "advance | bid_security | contract_security | warranty_security | independent_guarantee | payment_terms",
+     "text": "условие своими словами",
+     "percent": 30.0,
+     "amount": 10000.0,
+     "days_after_delivery": 30,
+     "required": true,
+     "form": "независимая гарантия или денежные средства",
+     "source_document_id": "<uuid документа>",
+     "page_number": 2,
+     "quote": "дословная цитата"}
+  ],
+  "national_regime": [
+    {"type": "prohibition | restriction | preference | exception | none",
+     "text": "установленная мера или явное отсутствие мер",
+     "legal_basis": "нормативное основание, если оно прямо указано",
+     "source_document_id": "<uuid документа>",
+     "page_number": 2,
+     "quote": "дословная цитата"}
+  ],
+  "participant_conditions": [
+    {"type": "sme_only | sme_involvement_required | unrestricted",
+     "text": "условие участия субъектов МСП",
+     "source_document_id": "<uuid документа>",
+     "page_number": 2,
+     "quote": "дословная цитата"}
   ]
 }
 
-КРИТИЧЕСКИ ВАЖНО: каждый элемент requirements/risks/key_dates/security обязан \
+КРИТИЧЕСКИ ВАЖНО: каждый элемент procurement_items/requirements/risks/key_dates/execution_conditions/security/financial_conditions/national_regime/participant_conditions обязан \
 иметь source_document_id, РЕАЛЬНО присутствующий среди переданных тебе [DOC id=...], \
 и quote — дословную (или близкую к дословной) цитату, которую действительно можно \
-найти в тексте этого документа. Не придумывай требований и рисков, которых нет \
-в тексте. Если по какой-то категории в документах ничего нет — верни для неё \
-пустой список, а не выдуманные пункты."""
+найти в тексте этого документа. Если в тексте есть маркеры [PAGE:n], укажи page_number \
+по странице, на которой находится цитата; если маркеров страниц нет, укажи null. \
+Не придумывай требований и рисков, которых нет в тексте. Если по какой-то категории \
+в документах ничего нет — верни для неё пустой список, а не выдуманные пункты."""
 
 CHAT_SYSTEM_PROMPT = """\
 Ты продолжаешь разговор с пользователем по уже сформированному отчёту об \
@@ -161,7 +199,17 @@ def _build_documents_context(documents: list[TenderDocument], max_chars: int) ->
     return "\n\n".join(blocks)
 
 
-def _parse_report_json(raw_text: str, known_document_ids: set[uuid.UUID]) -> dict[str, Any]:
+def _quote_page_number(document_text: str, quote: str) -> int | None:
+    normalized_text = " ".join(document_text.split())
+    normalized_quote = " ".join(quote.split())
+    position = normalized_text.casefold().find(normalized_quote.casefold())
+    if position < 0:
+        return None
+    markers = list(re.finditer(r"\[PAGE:(\d+)\]", normalized_text[:position], re.IGNORECASE))
+    return int(markers[-1].group(1)) if markers else None
+
+
+def _parse_report_json(raw_text: str, known_documents: dict[uuid.UUID, str]) -> dict[str, Any]:
     stripped = raw_text.strip()
     if stripped.startswith("```"):
         # Модели иногда всё равно оборачивают в markdown-код, несмотря на
@@ -179,16 +227,18 @@ def _parse_report_json(raw_text: str, known_document_ids: set[uuid.UUID]) -> dic
     if not isinstance(data, dict):
         raise AIAnalysisError(f"Ожидался JSON-объект, получено: {type(data).__name__}")
 
-    required_keys = {"summary", "requirements", "risks", "key_dates", "security"}
+    required_keys = {"summary", "procurement_items", "requirements", "risks", "key_dates", "execution_conditions", "security", "financial_conditions", "national_regime", "participant_requirements", "participant_conditions"}
     missing = required_keys - data.keys()
     if missing:
         raise AIAnalysisError(f"В ответе модели отсутствуют обязательные поля: {sorted(missing)}")
 
-    for category in ("requirements", "risks", "key_dates", "security"):
+    for category in ("procurement_items", "requirements", "risks", "key_dates", "execution_conditions", "security", "financial_conditions", "national_regime", "participant_requirements", "participant_conditions"):
         items = data[category]
         if not isinstance(items, list):
             raise AIAnalysisError(f"Поле '{category}' должно быть списком, получено: {type(items).__name__}")
         for item in items:
+            if not isinstance(item, dict):
+                raise AIAnalysisError(f"Элемент в '{category}' должен быть JSON-объектом")
             if "source_document_id" not in item:
                 raise AIAnalysisError(f"Элемент в '{category}' без source_document_id: {item}")
             try:
@@ -197,17 +247,89 @@ def _parse_report_json(raw_text: str, known_document_ids: set[uuid.UUID]) -> dic
                 raise AIAnalysisError(
                     f"source_document_id не является UUID в '{category}': {item['source_document_id']!r}"
                 ) from exc
-            if doc_id not in known_document_ids:
+            if doc_id not in known_documents:
                 raise AIAnalysisError(
                     f"Элемент в '{category}' ссылается на документ {doc_id}, не входящий в переданные "
                     "модели документы этой закупки — это либо выдумка модели, либо баг разбора"
                 )
+            quote = item.get("quote")
+            if not isinstance(quote, str) or not quote.strip():
+                raise AIAnalysisError(f"Элемент в '{category}' не содержит подтверждающую цитату")
+            normalize = lambda value: " ".join(value.casefold().split())
+            if normalize(quote) not in normalize(known_documents[doc_id]):
+                raise AIAnalysisError(
+                    f"Цитата элемента в '{category}' не найдена в исходном документе {doc_id}: {quote[:160]!r}"
+                )
+            page_number = item.get("page_number")
+            if page_number is not None and (
+                isinstance(page_number, bool) or not isinstance(page_number, int) or page_number < 1
+            ):
+                raise AIAnalysisError(f"page_number должен быть положительным целым числом или null: {page_number!r}")
+            expected_page = _quote_page_number(known_documents[doc_id], quote)
+            if page_number is not None and page_number != expected_page:
+                raise AIAnalysisError(
+                    f"page_number={page_number} не соответствует странице цитаты (ожидалось {expected_page})"
+                )
+            item["page_number"] = expected_page
+
+            if category == "procurement_items":
+                if not isinstance(item.get("name"), str) or not item["name"].strip():
+                    raise AIAnalysisError("Каждая позиция закупки должна содержать name")
+                quantity = item.get("quantity")
+                if quantity is not None:
+                    try:
+                        quantity_value = float(quantity)
+                    except (TypeError, ValueError) as exc:
+                        raise AIAnalysisError("quantity в procurement_items должно быть числом или null") from exc
+                    if quantity_value < 0:
+                        raise AIAnalysisError("quantity в procurement_items не может быть отрицательным")
+                for key in ("characteristics", "unit"):
+                    if item.get(key) is not None and not isinstance(item.get(key), str):
+                        raise AIAnalysisError(f"{key} в procurement_items должен быть строкой или null")
+
+            if category == "execution_conditions":
+                if item.get("type") not in {"delivery", "location", "quality", "warranty", "acceptance", "other"}:
+                    raise AIAnalysisError(f"Неизвестный тип execution_conditions: {item.get('type')!r}")
+                if not isinstance(item.get("text"), str) or not item["text"].strip():
+                    raise AIAnalysisError("Каждое условие исполнения должно содержать text")
+
+            if category == "national_regime":
+                if item.get("type") not in {"prohibition", "restriction", "preference", "exception", "none"}:
+                    raise AIAnalysisError(f"Неизвестный тип national_regime: {item.get('type')!r}")
+                if item.get("legal_basis") is not None and not isinstance(item.get("legal_basis"), str):
+                    raise AIAnalysisError("legal_basis должен быть строкой или null")
+
+            if category == "participant_conditions":
+                if item.get("type") not in {"sme_only", "sme_involvement_required", "unrestricted"}:
+                    raise AIAnalysisError(f"Неизвестный тип participant_conditions: {item.get('type')!r}")
+
+
+            if category == "financial_conditions":
+                allowed_types = {"advance", "bid_security", "contract_security", "warranty_security", "independent_guarantee", "payment_terms"}
+                if item.get("type") not in allowed_types:
+                    raise AIAnalysisError(f"Неизвестный тип financial_conditions: {item.get('type')!r}")
+                if item.get("required") is not None and not isinstance(item.get("required"), bool):
+                    raise AIAnalysisError("Поле required в financial_conditions должно быть boolean или null")
+                for numeric_key in ("percent", "amount"):
+                    value = item.get(numeric_key)
+                    if value is not None:
+                        try:
+                            number = float(value)
+                        except (TypeError, ValueError) as exc:
+                            raise AIAnalysisError(f"Поле {numeric_key} должно быть числом") from exc
+                        if number < 0 or (numeric_key == "percent" and number > 100):
+                            raise AIAnalysisError(f"Недопустимое значение {numeric_key}: {value!r}")
+                days = item.get("days_after_delivery")
+                if days is not None and (
+                    isinstance(days, bool) or not isinstance(days, int) or days < 0 or days > 3650
+                ):
+                    raise AIAnalysisError(f"Недопустимое значение days_after_delivery: {days!r}")
 
     return data
 
 
 async def generate_ai_report(
-    session: AsyncSession, *, tender_id: uuid.UUID, client: AIClient | None = None
+    session: AsyncSession, *, tender_id: uuid.UUID, account_id: uuid.UUID, client: AIClient | None = None
 ) -> AIReport:
     # session.get(..., options=[selectinload(...)]) не годится здесь: если
     # Tender уже попал в identity map этой же сессии раньше (типичная ситуация
@@ -223,7 +345,10 @@ async def generate_ai_report(
     if tender is None:
         raise ValueError(f"Закупка {tender_id} не найдена")
 
-    documents = [doc for doc in tender.documents if doc.extracted_text]
+    # Анализируем только актуальные редакции. Исторические версии остаются
+    # доступны в истории документов, но не должны смешиваться с действующей
+    # документацией и создавать противоречивые выводы.
+    documents = [doc for doc in tender.documents if doc.is_current and doc.extracted_text]
     if not documents:
         raise AIAnalysisError(
             "Нет ни одного документа с извлечённым текстом для этой закупки — "
@@ -233,7 +358,7 @@ async def generate_ai_report(
 
     settings = get_settings()
     context = _build_documents_context(documents, settings.ai_max_context_chars)
-    known_document_ids = {doc.id for doc in documents}
+    known_documents = {doc.id: (doc.extracted_text or "") for doc in documents}
 
     ai_client = client or get_ai_client()
     user_message = (
@@ -243,10 +368,93 @@ async def generate_ai_report(
         system=REPORT_SYSTEM_PROMPT,
         messages=[{"role": "user", "content": user_message}],
     )
-    structured_result = _parse_report_json(reply.text, known_document_ids)
+    structured_result = _parse_report_json(reply.text, known_documents)
+
+    financial_fields = {}
+    for item in structured_result.get("financial_conditions", []):
+        condition_type = item.get("type")
+        if condition_type == "advance" and item.get("percent") is not None:
+            financial_fields["advance_percent"] = float(item["percent"])
+        elif condition_type == "bid_security":
+            if item.get("required") is not None:
+                financial_fields["bid_security_required"] = item["required"]
+            if item.get("amount") is not None:
+                financial_fields["bid_security_amount"] = float(item["amount"])
+            if item.get("percent") is not None:
+                financial_fields["bid_security_percent"] = float(item["percent"])
+            if item.get("form"):
+                financial_fields["bid_security_form"] = item["form"]
+        elif condition_type == "contract_security":
+            if item.get("required") is not None:
+                financial_fields["contract_security_required"] = item["required"]
+            if item.get("amount") is not None:
+                financial_fields["contract_security_amount"] = float(item["amount"])
+            if item.get("percent") is not None:
+                financial_fields["contract_security_percent"] = float(item["percent"])
+            if item.get("form"):
+                financial_fields["contract_security_form"] = item["form"]
+        elif condition_type == "independent_guarantee" and item.get("required") is not None:
+            financial_fields["independent_guarantee_required"] = item["required"]
+        elif condition_type == "payment_terms" and item.get("text"):
+            financial_fields["payment_terms"] = item["text"]
+            if item.get("days_after_delivery") is not None:
+                financial_fields["payment_after_delivery_days"] = int(item["days_after_delivery"])
+
+    national_items = structured_result.get("national_regime", [])
+    if national_items:
+        regime_types = {item["type"] for item in national_items}
+        if "none" in regime_types and len(regime_types) > 1:
+            raise AIAnalysisError("Модель одновременно указала отсутствие национальных мер и наличие конкретных мер")
+        financial_fields["national_regime"] = [] if "none" in regime_types else sorted(regime_types)
+        financial_fields["national_regime_known"] = True
+        legal_bases = list(dict.fromkeys(
+            item["legal_basis"].strip()
+            for item in national_items
+            if isinstance(item.get("legal_basis"), str) and item["legal_basis"].strip()
+        ))
+        if legal_bases:
+            financial_fields["national_regime_basis"] = "; ".join(legal_bases)
+
+    participant_requirement_items = structured_result.get("participant_requirements", [])
+    flag_by_type = {
+        "experience": "experience_required",
+        "license": "license_required",
+        "additional": "additional_participant_requirements",
+    }
+    for item in participant_requirement_items:
+        financial_fields[flag_by_type[item["type"]]] = True
+
+    participant_items = structured_result.get("participant_conditions", [])
+    if participant_items:
+        participant_types = {item["type"] for item in participant_items}
+        if len(participant_types) > 1:
+            raise AIAnalysisError("Модель вернула противоречивые условия участия субъектов МСП")
+        participant_type = next(iter(participant_types))
+        financial_fields["sme_participation_mode"] = {
+            "sme_only": "exclusive",
+            "sme_involvement_required": "required_involvement",
+            "unrestricted": "unrestricted",
+        }[participant_type]
+        financial_fields["sme_only"] = participant_type == "sme_only"
+
+
+    if financial_fields:
+        from app.models import ChangeKind, TenderChange
+        for field, value in financial_fields.items():
+            old_value = getattr(tender, field)
+            if old_value != value:
+                setattr(tender, field, value)
+                session.add(TenderChange(
+                    tender_id=tender.id,
+                    kind=ChangeKind.FIELD_UPDATED,
+                    field_name=field,
+                    old_value=str(old_value) if old_value is not None else None,
+                    new_value=str(value),
+                ))
 
     report = AIReport(
         tender_id=tender_id,
+        account_id=account_id,
         model_provider="anthropic",
         model_version=reply.model_version,
         structured_result=structured_result,
@@ -260,12 +468,15 @@ async def continue_ai_chat(
     session: AsyncSession,
     *,
     report_id: uuid.UUID,
+    account_id: uuid.UUID,
     user_id: uuid.UUID | None,
     content: str,
     client: AIClient | None = None,
 ) -> AIChatMessage:
     result = await session.execute(
-        select(AIReport).where(AIReport.id == report_id).options(selectinload(AIReport.messages))
+        select(AIReport).where(
+            AIReport.id == report_id, AIReport.account_id == account_id
+        ).options(selectinload(AIReport.messages))
     )
     report = result.scalar_one_or_none()
     if report is None:

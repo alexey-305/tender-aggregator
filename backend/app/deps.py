@@ -79,3 +79,15 @@ def require_role(*allowed_roles) -> callable:
         return current
 
     return _check
+
+
+
+async def get_optional_current_account_id(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> uuid.UUID | None:
+    """Optional account context for public tender discovery endpoints."""
+    if credentials is None:
+        return None
+    current = await get_current_account_membership(credentials, db)
+    return current[1].id

@@ -11,12 +11,11 @@ Celery-задачи на этапе 8 (мониторинг/планировщи
             умеет период одним запросом (periodInfo/exactDate — всегда
             ОДНА дата), поэтому это именно цикл по дням, день за днём.
         python -m app.sync eis --protocols --since 2026-11-18 --until 2026-11-25
-            — отдельно забрать протоколы подведения итогов (только 44-ФЗ,
-            электронный аукцион, документ epProtocolEF2020Final — честный,
-            сознательно ограниченный набор, см. app/connectors/eis.py:
-            fetch_protocols) и дозаполнить ими уже существующие закупки
-            (final_price/participants_count), сопоставляя по
-            purchase_number == Tender.registry_number.
+        python -m app.sync eis223 --protocols --since 2026-11-18 --until 2026-11-25
+            — отдельно забрать протоколы 44-ФЗ или 223-ФЗ и дополнить ими
+            существующие закупки. Для 223-ФЗ загружаются публичные типы
+            протоколов из nsiDocumentTypes223, включая PAEP и отмены; полный
+            payload, заявки, лоты и приложения сохраняются в tender_protocols.
 
 Честно обновляет TenderSource: last_polled_at всегда, last_success_at и
 records_fetched_total только при реальном успехе, error_count — при ошибках.
@@ -193,11 +192,13 @@ async def sync_source(
 
 async def sync_protocols(code: str, *, since_date: date, until_date: date | None = None) -> None:
     """
-    Отдельный поток от sync_source: забирает протоколы подведения итогов
-    (сейчас только 44-ФЗ/электронный аукцион, см. eis.py:fetch_protocols) и
-    дозаполняет ими уже существующие закупки через apply_protocol. Не трогает
-    TenderSource.last_success_at/records_fetched_total — это дополняющий
-    проход, а не основная синхронизация.
+    Отдельный поток от sync_source: забирает протоколы 44-ФЗ или 223-ФЗ
+    (для 223-ФЗ — все настроенные публичные documentType223, включая PAEP
+    и отмены) и дозаполняет ими существующие закупки через apply_protocol.
+    Коннектор ПП РФ № 615 на текущем этапе загружает извещения, но отдельная
+    загрузка его протоколов ещё не включена. Проход не трогает
+    TenderSource.last_success_at/records_fetched_total — это дополнение,
+    а не основная синхронизация.
     """
     connector = get_connector(code)
     if not hasattr(connector, "fetch_protocols"):

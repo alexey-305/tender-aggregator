@@ -39,9 +39,16 @@ celery_app.conf.update(
             "task": "app.tasks.sync_all_task",
             "schedule": crontab(minute="*/15"),
         },
-        "run-search-template-monitoring-hourly": {
+        # Протоколы 223-ФЗ загружаются отдельным потоком раз в сутки:
+        # каждый запуск проверяет вчера и сегодня, повторные XML не дублируются
+        # благодаря GUID исходного документа.
+        "sync-223-protocols-daily": {
+            "task": "app.tasks.sync_223_protocols_task",
+            "schedule": crontab(hour=6, minute=27),
+        },
+        "run-search-template-monitoring-every-15-minutes": {
             "task": "app.tasks.run_search_template_monitoring_task",
-            "schedule": crontab(minute=0),
+            "schedule": crontab(minute="*/15"),
         },
         "process-pending-documents-every-10-minutes": {
             "task": "app.tasks.process_pending_documents_task",

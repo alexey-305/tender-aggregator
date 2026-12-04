@@ -2,7 +2,7 @@
 Тесты на честное вычисление "этапа" карточки рабочей доски (раздел 11 ТЗ) —
 какую из трёх верхних вкладок (подача заявок/аукцион/подписание контракта)
 показывать. См. app/services/workboard.py — это чистая функция от уже
-существующих полей (WorkboardStatus + Tender.submission_end_date), не новый
+существующих полей (WorkboardStatus), не новый
 хранимый статус.
 """
 
@@ -27,12 +27,17 @@ def _tender(*, submission_end_date=None) -> Tender:
     )
 
 
-@pytest.mark.parametrize("terminal_status", [WorkboardStatus.WON, WorkboardStatus.LOST, WorkboardStatus.DECLINED])
-def test_terminal_statuses_are_always_contract_stage(terminal_status):
-    # Даже если дедлайн ещё не наступил — пользователь сам закрыл заявочный этап.
+def test_won_moves_to_contract_stage():
+    future = datetime.now(timezone.utc) + timedelta(days=5)
+    saved = SavedTender(status=WorkboardStatus.WON, tender=_tender(submission_end_date=future))
+    assert compute_stage(saved) == "contract"
+
+
+@pytest.mark.parametrize("terminal_status", [WorkboardStatus.LOST, WorkboardStatus.DECLINED])
+def test_lost_and_declined_stay_off_the_three_process_stage_tabs(terminal_status):
     future = datetime.now(timezone.utc) + timedelta(days=5)
     saved = SavedTender(status=terminal_status, tender=_tender(submission_end_date=future))
-    assert compute_stage(saved) == "contract"
+    assert compute_stage(saved) is None
 
 
 def test_no_deadline_and_non_terminal_status_is_applications_stage():
@@ -40,10 +45,10 @@ def test_no_deadline_and_non_terminal_status_is_applications_stage():
     assert compute_stage(saved) == "applications"
 
 
-def test_future_deadline_is_applications_stage():
+def test_submitted_moves_to_auction_immediately_after_manual_status_change():
     future = datetime.now(timezone.utc) + timedelta(days=1)
     saved = SavedTender(status=WorkboardStatus.SUBMITTED, tender=_tender(submission_end_date=future))
-    assert compute_stage(saved) == "applications"
+    assert compute_stage(saved) == "auction"
 
 
 def test_past_deadline_is_auction_stage():
@@ -79,8 +84,7 @@ def test_preparing_statuses_stay_in_applications_even_after_deadline(preparing_s
     assert compute_stage(saved) == "applications"
 
 
-def test_submitted_without_tender_loaded_falls_back_to_applications():
-    # saved.tender может быть не прогружен (например, lazy-load отключён) —
-    # честно не гадаем дедлайн, а остаёмся в "applications".
+def test_submitted_without_tender_loaded_is_auction_stage():
+    # Ручная отметка «Подана» переводит карточку в «Аукцион» без зависимости от дат.
     saved = SavedTender(status=WorkboardStatus.SUBMITTED, tender=None)
-    assert compute_stage(saved) == "applications"
+    assert compute_stage(saved) == "auction"

@@ -29,7 +29,7 @@ async def create_ai_report(
     current: tuple[User, Account, AccountMember] = Depends(get_current_account_membership),
 ):
     try:
-        report = await generate_ai_report(db, tender_id=tender_id)
+        report = await generate_ai_report(db, tender_id=tender_id, account_id=current[1].id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except AIAnalysisError as exc:
@@ -48,7 +48,9 @@ async def list_ai_reports(
     current: tuple[User, Account, AccountMember] = Depends(get_current_account_membership),
 ):
     result = await db.execute(
-        select(AIReport).where(AIReport.tender_id == tender_id).order_by(AIReport.generated_at.desc())
+        select(AIReport)
+        .where(AIReport.tender_id == tender_id, AIReport.account_id == current[1].id)
+        .order_by(AIReport.generated_at.desc())
     )
     return result.scalars().all()
 
@@ -59,6 +61,11 @@ async def list_ai_chat_messages(
     db: AsyncSession = Depends(get_db),
     current: tuple[User, Account, AccountMember] = Depends(get_current_account_membership),
 ):
+    report = await db.execute(
+        select(AIReport.id).where(AIReport.id == report_id, AIReport.account_id == current[1].id)
+    )
+    if report.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Отчёт не найден")
     result = await db.execute(
         select(AIChatMessage).where(AIChatMessage.report_id == report_id).order_by(AIChatMessage.created_at)
     )
@@ -75,7 +82,7 @@ async def send_ai_chat_message(
     user, _account, _membership = current
     try:
         assistant_message = await continue_ai_chat(
-            db, report_id=report_id, user_id=user.id, content=payload.content
+            db, report_id=report_id, account_id=current[1].id, user_id=user.id, content=payload.content
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

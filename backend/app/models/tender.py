@@ -30,6 +30,8 @@ class Tender(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     subject: Mapped[str] = mapped_column(Text)
 
     law: Mapped[TenderLaw] = mapped_column(pg_enum(TenderLaw, "tender_law"))
+    procurement_category: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    procurement_direction: Mapped[str | None] = mapped_column(String(32), nullable=True)
     procedure_type: Mapped[ProcedureType] = mapped_column(
         pg_enum(ProcedureType, "procedure_type"), default=ProcedureType.OTHER
     )
@@ -42,7 +44,9 @@ class Tender(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     publish_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     submission_start_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    submission_start_date_has_time: Mapped[bool] = mapped_column(Boolean, default=True)
     submission_end_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    submission_end_date_has_time: Mapped[bool] = mapped_column(Boolean, default=True)
     procedure_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # "Дата подведения итогов определения поставщика (подрядчика, исполнителя)"
     # (44-ФЗ) — настоящее, отдельное от procedure_date (= дата самой
@@ -104,9 +108,34 @@ class Tender(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     ktru: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     participant_requirements: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # These flags are nullable: True is source-verified presence, False is
+    # source-verified absence, None means the source/document has not resolved it.
+    experience_required: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    license_required: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    additional_participant_requirements: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     advantages: Mapped[str | None] = mapped_column(Text, nullable=True)
     bid_security_amount: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
     contract_security_amount: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    bid_security_percent: Mapped[float | None] = mapped_column(Numeric(7, 3), nullable=True)
+    contract_security_percent: Mapped[float | None] = mapped_column(Numeric(7, 3), nullable=True)
+    # Nullable booleans distinguish "не предусмотрено" (False) from
+    # "источник не сообщил" (None); это важно для фильтров обеспечения.
+    bid_security_required: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    contract_security_required: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    independent_guarantee_required: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    bid_security_form: Mapped[str | None] = mapped_column(Text, nullable=True)
+    contract_security_form: Mapped[str | None] = mapped_column(Text, nullable=True)
+    advance_percent: Mapped[float | None] = mapped_column(Numeric(7, 3), nullable=True)
+    sme_only: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    sme_participation_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    national_regime: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    national_regime_known: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    national_regime_basis: Mapped[str | None] = mapped_column(Text, nullable=True)
+    national_regime_known: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    national_regime_basis: Mapped[str | None] = mapped_column(Text, nullable=True)
+    delivery_region: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    payment_terms: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payment_after_delivery_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     winner_organization_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("organizations.id"), nullable=True
@@ -150,11 +179,16 @@ class TenderLot(UUIDPrimaryKeyMixin, Base):
 
     lot_number: Mapped[str] = mapped_column(String(32))
     subject: Mapped[str] = mapped_column(Text)
+    procurement_category: Mapped[str | None] = mapped_column(String(16), nullable=True)
     nmck: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
     okpd2: Mapped[str | None] = mapped_column(String(32), nullable=True)
     ktru: Mapped[str | None] = mapped_column(String(32), nullable=True)
     quantity: Mapped[float | None] = mapped_column(Numeric(18, 3), nullable=True)
     unit: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Полный перечень товарных позиций внутри лота 223-ФЗ. TenderLot остаётся
+    # уровнем лота, а вложенные lotItems хранятся отдельно в JSON без потери
+    # нескольких позиций, ОКПД2/ОКВЭД2 и исходных XML-полей.
+    items: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
 
 class TenderDocument(UUIDPrimaryKeyMixin, Base):
@@ -167,10 +201,25 @@ class TenderDocument(UUIDPrimaryKeyMixin, Base):
     file_url: Mapped[str] = mapped_column(Text)
     document_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
     uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    version_number: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    previous_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tender_documents.id", ondelete="SET NULL"), nullable=True
+    )
+    is_current: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_file_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_document_date: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    source_description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Заполняется на этапе 7 (документы и OCR) — пока документ только хранится.
     extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_indexed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Отдельный флаг повторного извлечения: старый текст остаётся доступен
+    # для поиска, пока новая версия алгоритма не обработает файл успешно.
+    needs_reprocessing: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Причина, по которой файл не удалось обработать (например, неподдерживаемый формат).
+    # Такие файлы не гоняются по кругу; повторная обработка очищает ошибку.
+    processing_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class TenderOrigin(UUIDPrimaryKeyMixin, Base):
@@ -233,6 +282,9 @@ class TenderParticipant(UUIDPrimaryKeyMixin, Base):
 
 class TenderProtocol(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "tender_protocols"
+    __table_args__ = (
+        UniqueConstraint("tender_id", "source_document_guid", name="uq_tender_protocol_source_guid"),
+    )
 
     tender_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenders.id"))
     tender: Mapped[Tender] = relationship(back_populates="protocols")
@@ -241,17 +293,24 @@ class TenderProtocol(UUIDPrimaryKeyMixin, Base):
     protocol_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     file_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_document_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    source_document_guid: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_type_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    source_type_name: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    cancellation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cancellation_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attachments: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    lots: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    raw_data: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
-    # Состав комиссии и построчные заявки — подтверждено реальным протоколом
-    # epProtocolEF2020Final (44-ФЗ, электронный аукцион, 2026-11-25): участники
-    # в этом документе НЕ деанонимизированы (нет названия/ИНН организации —
-    # только номер заявки appNumber), поэтому их нельзя честно положить в
-    # TenderParticipant (там organization_id обязателен, а выдумывать
-    # организацию для анонимной заявки — запрещённый fake). Храним как есть,
-    # списком словарей, без утраты и без домысливания недостающих полей:
+    # Состав комиссии и построчные заявки сохраняются в JSON без потери
+    # исходных полей. В 44-ФЗ встречаются обезличенные заявки — их нельзя
+    # связывать с вымышленными организациями. В 223-ФЗ supplierInfo/ИНН
+    # иногда раскрыты; такие реальные организации отдельно связываются
+    # с TenderParticipant для аналитики конкурентов.
     # commission_members: [{last_name, first_name, middle_name, role_name, role_code}]
-    # applications: [{app_number, app_date, final_price, rating, admitted_by}]
-    #   admitted_by: [{member_number, admitted}] — решение каждого члена комиссии.
+    # applications: [{app_number, app_date, final_price, rating, admitted,
+    #                 supplier, winner_indication, raw_data}]
     commission_members: Mapped[list | None] = mapped_column(JSON, nullable=True)
     applications: Mapped[list | None] = mapped_column(JSON, nullable=True)
 

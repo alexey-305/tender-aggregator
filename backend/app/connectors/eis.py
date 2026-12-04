@@ -30,15 +30,11 @@ epNotificationEF2020 за один запрос). Ключевые момент�
 6. GET-скачивание архива требует отдельный HTTP-заголовок
    individualPerson_token (не Bearer/Authorization).
 
-Разбор самого XML извещения (epNotificationEF2020) покрывает подтверждённые
-вживую поля: номер извещения, предмет закупки, способ определения
-поставщика, НМЦК+валюта, срок подачи заявок, дата проведения аукциона,
-дата публикации, заказчик (ИНН/КПП/наименование/адрес). Лоты
-(purchaseObjectsInfo, многономенклатурные закупки) и результаты закупки
-(протоколы/контракт) сознательно НЕ разбираются в этой версии — для этого
-нужны другие типы документов (протоколы, контракты), которые этот метод
-getDocsByOrgRegion с documentType44=epNotificationEF2020 не возвращает;
-это отдельная, честно отложенная задача.
+Разбор XML извещений epNotificationEF2020, epNotificationOK2020,
+epNotificationZK2020 и epNotificationEP2020 выполняется одним парсером
+по общей структуре epNotification*. Лоты и результаты закупки
+(протоколы/контракты) обрабатываются отдельными типами документов;
+протоколы пока подтверждены только для epProtocolEF2020Final.
 """
 
 from __future__ import annotations
@@ -157,21 +153,21 @@ def _parse_dt(value: str | None) -> datetime | None:
 def _parse_date_only(value: str | None) -> datetime | None:
     if not value:
         return None
-    # формат "2026-11-17+04:00" — xs:date со смещением; datetime.fromisoformat
-    # не понимает "+04:00" без времени, добавляем T00:00:00 при необходимости.
-    # ВНИМАНИЕ: добавленное T00:00:00 — это ТОЛЬКО техническая "тара" для
-    # хранения в DateTime-колонке, а не реальное время из источника. Вызывающий
-    # код обязан сопровождать это значение флагом has_time=False (см.
-    # _parse_date_with_time_flag ниже) — то есть сам по себе результат этой
-    # функции НЕЛЬЗЯ показывать пользователю как время.
-    v = value
-    if "T" not in v:
-        for sep in ("+", "-"):
-            idx = v.rfind(sep)
-            if idx > 0:
-                v = v[:idx] + "T00:00:00" + v[idx:]
-                break
-    return _parse_dt(v)
+    # xs:date допускает как чистую дату YYYY-MM-DD, так и дату со смещением
+    # YYYY-MM-DD+04:00. Сначала отделяем фиксированную 10-символьную дату:
+    # поиск последнего '-' в исходной строке ошибочен — он находит дефис
+    # между месяцем и днём и ломает обычный формат YYYY-MM-DD.
+    import re
+
+    value = value.strip()
+    match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})(Z|[+-]\d{2}:\d{2})?", value)
+    if not match:
+        return None
+    date_part, offset = match.groups()
+    suffix = "+00:00" if offset == "Z" else (offset or "")
+    # Полночь здесь только техническое значение для DateTime-колонки.
+    # has_time=False не позволяет отображать её как фактическое время.
+    return _parse_dt(f"{date_part}T00:00:00{suffix}")
 
 
 def _parse_date_with_time_flag(value: str | None) -> tuple[datetime | None, bool]:
@@ -194,6 +190,79 @@ def _parse_date_with_time_flag(value: str | None) -> tuple[datetime | None, bool
     if "T" in value:
         return _parse_dt(value), True
     return _parse_date_only(value), False
+
+
+def _classify_procurement_category(subject: str | None) -> str | None:
+    """Conservative lot/tender category inference; ambiguous wording stays unknown.
+
+    Values are stable API codes: goods, work, service. We only classify explicit
+    procurement wording; absence of a match is not interpreted as any category.
+    """
+    import re
+
+    value = " ".join((subject or "").lower().split())
+    if not value:
+        return None
+
+    service_patterns = (
+        r"оказани[ея] услуг", r"услуг[аи] по", r"услуги на",
+        r"техническ\w* обслуживан", r"транспортн\w* услуг",
+        r"перевозк", r"аренд", r"охран", r"уборк", r"обучен",
+        r"консультац", r"эксплуатац", r"содержан", r"организац\w* питан",
+        r"дезинфекц", r"медицинск\w* осмотр",
+    )
+    work_patterns = (
+        r"выполнени[ея] работ", r"строительств", r"капитальн\w* ремонт",
+        r"текущ\w* ремонт", r"ремонт\w*", r"монтаж\w*", r"реконструкц",
+        r"благоустройств", r"демонтаж", r"снос здан", r"проектирован",
+    )
+    goods_patterns = (
+        r"поставк", r"приобретени", r"закупк\w* товар", r"товар\w*",
+        r"оборудован", r"материал\w*", r"издели", r"комплектующ",
+        r"лекарственн", r"топлив", r"мебел", r"канцеляр",
+    )
+    matches = {
+        category
+        for category, patterns in (
+            ("service", service_patterns),
+            ("work", work_patterns),
+            ("goods", goods_patterns),
+        )
+        if any(re.search(pattern, value) for pattern in patterns)
+    }
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+def _classify_procurement_direction(subject: str | None) -> str | None:
+    """Conservative high-level business direction; ambiguous objects stay unknown."""
+    import re
+
+    value = " ".join((subject or "").lower().split())
+    if not value:
+        return None
+    if any(re.search(pattern, value) for pattern in (
+        r"оказани[ея] услуг", r"услуг[аи] по", r"техническ\w* обслуживан",
+        r"консультац", r"перевозк", r"аренд", r"охран", r"уборк",
+    )):
+        return "services"
+    if any(re.search(pattern, value) for pattern in (
+        r"строительств", r"капитальн\w* ремонт", r"текущ\w* ремонт",
+        r"ремонт\w*", r"монтаж\w*", r"реконструкц", r"благоустройств",
+        r"демонтаж", r"снос здан",
+    )):
+        return "construction"
+    if any(re.search(pattern, value) for pattern in (
+        r"строительн\w* материал", r"материал\w*", r"сырь", r"кабел",
+        r"труб\w*", r"металлопрокат", r"бетон", r"песок", r"щебен",
+        r"цемент", r"арматур", r"пиломатериал", r"древесин",
+    )):
+        return "materials"
+    if any(re.search(pattern, value) for pattern in (
+        r"оборудован", r"насос", r"станок", r"компьютер", r"оргтехник",
+        r"автомобил", r"транспортн\w* средств", r"медицинск\w* техник",
+    )):
+        return "equipment"
+    return None
 
 
 def _parse_notification_xml(raw: bytes) -> RawTenderCard:
@@ -374,6 +443,7 @@ def _parse_purchase_objects(notification_info: ET.Element | None) -> list[dict]:
             {
                 "lot_number": str(idx),
                 "subject": _text(_child(purchase_object, "name")) or "",
+                "procurement_category": _classify_procurement_category(_text(_child(purchase_object, "name"))),
                 "okpd2": _text(_child(okpd2_elem, "OKPDCode")) if okpd2_elem is not None else None,
                 "ktru": _text(_child(ktru, "code")) if ktru is not None else None,
                 "quantity": float(quantity_raw) if quantity_raw else None,
@@ -567,12 +637,31 @@ class EisConnector(BaseConnector):
         self._require_config()
         exact_date = self._exact_date_for(since)
 
-        try:
-            archive_urls = await self._fetch_archive_urls(exact_date=exact_date)
-        except EisClientError as exc:
-            raise ConnectorUnavailableError(str(exc)) from exc
+        document_types = self.settings.eis_document_types44 or [self.settings.eis_document_type44]
+        archive_urls: list[str] = []
+        errors: list[str] = []
+        successful_types = 0
+        for document_type in document_types:
+            try:
+                archive_urls.extend(
+                    await self._fetch_archive_urls(
+                        exact_date=exact_date,
+                        document_type44=document_type,
+                    )
+                )
+                successful_types += 1
+            except ConnectorError as exc:
+                errors.append(f"{document_type}: {exc}")
+                logger.warning("[eis] не удалось получить тип документа %s: %s", document_type, exc)
 
-        refs: list[RawTenderRef] = []
+        # Если все типы завершились ошибкой — это недоступность источника,
+        # а не успешная пустая выдача. Если хотя бы один тип отработал,
+        # продолжаем с доступными архивами.
+        archive_urls = list(dict.fromkeys(archive_urls))
+        if successful_types == 0 and errors:
+            raise ConnectorUnavailableError("; ".join(errors))
+
+        cards_by_id: dict[str, RawTenderCard] = {}
         self._card_cache.clear()
         for url in archive_urls:
             try:
@@ -581,17 +670,23 @@ class EisConnector(BaseConnector):
                 logger.error("[eis] не удалось скачать/разобрать архив %s: %s", url, exc)
                 continue
             for card in cards:
-                self._card_cache[card.external_id] = card
-                refs.append(
-                    RawTenderRef(
-                        external_id=card.external_id,
-                        registry_number=card.registry_number,
-                        title=(card.data.get("subject") or "")[:1024] or card.external_id,
-                        source_url=card.data.get("href"),
-                        raw_payload=card.data,
-                    )
-                )
-        return refs
+                # Один номер извещения может попасть в архивы разных типов
+                # при повторной публикации. Не отдаём дубли в общий sync.
+                cards_by_id.setdefault(card.external_id, card)
+
+        for external_id, card in cards_by_id.items():
+            self._card_cache[external_id] = card
+
+        return [
+            RawTenderRef(
+                external_id=card.external_id,
+                registry_number=card.registry_number,
+                title=(card.data.get("subject") or "")[:1024] or card.external_id,
+                source_url=card.data.get("href"),
+                raw_payload=card.data,
+            )
+            for card in cards_by_id.values()
+        ]
 
     async def get_tender_card(self, external_id: str) -> RawTenderCard:
         card = self._card_cache.get(external_id)
@@ -616,7 +711,7 @@ class EisConnector(BaseConnector):
         procedure_type = (
             ProcedureType(data.get("procedure_type")) if data.get("procedure_type") else ProcedureType.OTHER
         )
-        submission_end_date = _parse_dt(data.get("submission_end_date"))
+        submission_end_date, submission_end_date_has_time = _parse_date_with_time_flag(data.get("submission_end_date"))
 
         # Дата проведения процедуры (аукцион/рассмотрение) — biddingDate.
         # Реальный источник почти всегда даёт только дату, без времени (см.
@@ -628,15 +723,6 @@ class EisConnector(BaseConnector):
         # подачи заявок" (это правило, а не выдумка); иначе — честно только
         # дата, has_time=False, без фиктивного времени.
         procedure_date, procedure_date_has_time = _parse_date_with_time_flag(data.get("bidding_date"))
-        if (
-            not procedure_date_has_time
-            and procedure_date is not None
-            and submission_end_date is not None
-            and procedure_type == ProcedureType.ELECTRONIC_AUCTION
-        ):
-            procedure_date = submission_end_date + timedelta(hours=2)
-            procedure_date_has_time = True
-
         # Дата подведения итогов — summarizingDate. Для неё в правках
         # пользователя (и в реальных данных) нет аналогичного правила
         # вычисления времени — честно оставляем has_time=False, когда
@@ -649,16 +735,24 @@ class EisConnector(BaseConnector):
         # в реальном образце не найдено вообще — честно оставляем None, а не
         # копируем значение обеспечения исполнения контракта.
         contract_security_amount = None
+        contract_security_percent = None
+        contract_security_required = None
         guarantee_percent_raw = data.get("contract_guarantee_percent")
-        if guarantee_percent_raw and nmck is not None:
+        if guarantee_percent_raw not in (None, ""):
             try:
-                contract_security_amount = round(nmck * float(guarantee_percent_raw) / 100, 2)
+                guarantee_percent = float(guarantee_percent_raw)
+                contract_security_percent = guarantee_percent
+                contract_security_required = guarantee_percent > 0
+                if nmck is not None:
+                    contract_security_amount = round(nmck * guarantee_percent / 100, 2)
             except ValueError:
-                contract_security_amount = None
+                contract_security_required = None
 
         return {
             "title": (data.get("subject") or card.external_id)[:1024],
             "subject": data.get("subject") or "",
+            "procurement_category": _classify_procurement_category(data.get("subject")),
+            "procurement_direction": _classify_procurement_direction(data.get("subject")),
             "law": TenderLaw.FZ_44,
             "procedure_type": procedure_type,
             "status": TenderStatus.PUBLISHED,
@@ -668,8 +762,10 @@ class EisConnector(BaseConnector):
             "publish_date": publish_dt.date() if publish_dt else None,
             # Реальный баг (2026-11-25): startDT (дата начала подачи заявок) не
             # разбирался вообще — поле всегда оставалось NULL.
-            "submission_start_date": _parse_dt(data.get("submission_start_date")),
+            "submission_start_date": _parse_date_with_time_flag(data.get("submission_start_date"))[0],
+        "submission_start_date_has_time": _parse_date_with_time_flag(data.get("submission_start_date"))[1],
             "submission_end_date": submission_end_date,
+            "submission_end_date_has_time": submission_end_date_has_time,
             "procedure_date": procedure_date,
             "procedure_date_has_time": procedure_date_has_time,
             "results_date": results_date,
@@ -683,6 +779,7 @@ class EisConnector(BaseConnector):
             "platform_url": data.get("platform_url"),
             "bid_security_amount": None,
             "contract_security_amount": contract_security_amount,
+            "contract_security_percent": contract_security_percent,
         }
 
     async def fetch_protocols(self, *, since: datetime | None = None) -> list[dict]:

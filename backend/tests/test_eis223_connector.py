@@ -10,6 +10,9 @@ getDocsByOrgRegion (subsystemType=RI223, documentType223=purchaseNotice) тем
 
 from __future__ import annotations
 
+import pytest
+
+from app.connectors.base import ConnectorUnavailableError
 from app.connectors.eis223 import Eis223Connector, _guess_procedure_type, _parse_223_notification_xml
 from app.models.enums import ProcedureType, TenderLaw, TenderStatus
 
@@ -272,7 +275,7 @@ def test_parse_223_notification_xml_keeps_raw_dates_json_serializable():
     card = _parse_223_notification_xml(_SAMPLE_NOTICE_223_XML.encode("utf-8"))
 
     assert card.data["submission_end_date_raw"] == "2026-12-02T08:00:00"
-    assert card.data["procedure_date_raw"] == "2026-12-02T23:59:59"
+    assert card.data["results_date_raw"] == "2026-12-02T23:59:59"
     assert card.data["publish_date_raw"] == "2026-11-30T07:21:27"
     assert isinstance(card.data["status"], str)
     assert isinstance(card.data["procedure_type"], str)
@@ -295,9 +298,10 @@ def test_extract_tender_defaults_parses_real_dates_with_time():
     submission_end = defaults["submission_end_date"]
     assert submission_end.isoformat() == "2026-12-02T08:00:00"
 
-    procedure_date = defaults["procedure_date"]
-    assert procedure_date.isoformat() == "2026-12-02T23:59:59"
-    assert defaults["procedure_date_has_time"] is True
+    assert defaults["procedure_date"] is None
+    results_date = defaults["results_date"]
+    assert results_date.isoformat() == "2026-12-02T23:59:59"
+    assert defaults["results_date_has_time"] is True
 
     assert defaults["publish_date"].isoformat() == "2026-11-30"
 
@@ -341,9 +345,13 @@ def test_parse_223_notification_xml_extracts_platform_and_href():
 
     assert card.data["platform_name"] == "РТС-тендер"
     assert card.data["platform_url"] == "www.rts-tender.ru"
-    # ns2:urlEIS — реальное поле прямой ссылки (аналог commonInfo/href у
-    # 44-ФЗ), ведёт в личный кабинет (lk.zakupki.gov.ru/.../private/...).
+    # Для перехода пользователя используем прямую карточку на ЭТП (urlVSRZ),
+    # а приватная ссылка ЕИС остаётся отдельно в raw_payload.
     assert card.data["href"] == (
+        "https://223.rts-tender.ru/supplier/auction/Trade/View.aspx?Id=4125569"
+    )
+    assert card.data["href_etp"] == card.data["href"]
+    assert card.data["href_eis"] == (
         "https://lk.zakupki.gov.ru/223/purchase/private/purchase/notice-info/"
         "details.html?noticeInfoId=20569460"
     )
@@ -359,6 +367,37 @@ def test_parse_223_notification_xml_extracts_documents():
         assert doc["url"].startswith("https://zakupki.gov.ru/223/filestore/public/")
 
 
+def test_parse_223_lot_preserves_every_nested_lot_item():
+    second_item = """
+                                    <lotItem>
+                                        <guid>second-item-guid</guid>
+                                        <ordinalNumber>2</ordinalNumber>
+                                        <okpd2><code>26.20.40.112</code><name>Аккумуляторные батареи</name></okpd2>
+                                        <okved2><code>27.20</code><name>Производство батарей</name></okved2>
+                                        <okei><code>796</code><name>Штука</name></okei>
+                                        <qty>3.00000</qty>
+                                        <constraintNationalRegime>false</constraintNationalRegime>
+                                    </lotItem>
+    """
+    xml = _SAMPLE_NOTICE_223_XML.replace(
+        "                            </lotItems>",
+        second_item + "                            </lotItems>",
+        1,
+    )
+    card = _parse_223_notification_xml(xml.encode("utf-8"))
+
+    assert len(card.lots) == 1
+    items = card.lots[0]["items"]
+    assert len(items) == 2
+    assert items[0]["okpd2"] == "26.20.40.111"
+    assert items[0]["name"] == "Источники бесперебойного питания"
+    assert items[1]["guid"] == "second-item-guid"
+    assert items[1]["okpd2"] == "26.20.40.112"
+    assert items[1]["okved2"] == "27.20"
+    assert items[1]["quantity"] == 3.0
+    assert items[1]["raw_data"]["qty"] == "3.00000"
+
+
 def test_parse_223_notification_xml_extracts_lots():
     card = _parse_223_notification_xml(_SAMPLE_NOTICE_223_XML.encode("utf-8"))
 
@@ -370,6 +409,9 @@ def test_parse_223_notification_xml_extracts_lots():
     assert lot["okpd2"] == "26.20.40.111"
     assert lot["quantity"] == 5.0
     assert lot["unit"] == "Штука"
+    assert card.data["sme_only"] is True
+    assert card.data["delivery_region"] == "Саратовская обл"
+    assert card.data["national_regime"] == ["restriction"]
 
 
 def test_guess_procedure_type_from_real_purchase_code_names():
@@ -394,15 +436,15 @@ def test_guess_procedure_type_from_real_purchase_code_names():
 def test_parse_223_notification_xml_unknown_status_code_falls_back_honestly(caplog):
     """
     Статус 'P' подтверждён реальным образцом -> PUBLISHED. Любой другой код
-    тоже трактуется как PUBLISHED (закупка явно существует и видна), но с
-    явным предупреждением в лог, а не молча — таблица кодов статусов 223-ФЗ
-    неизвестна целиком, это осознанный компромисс, а не допущение.
+    сохраняется как UNKNOWN с явным предупреждением в лог: таблица кодов
+    статусов 223-ФЗ неизвестна целиком, поэтому неизвестный код нельзя
+    автоматически считать опубликованным.
     """
     modified = _SAMPLE_NOTICE_223_XML.replace("<ns2:status>P</ns2:status>", "<ns2:status>X</ns2:status>")
     with caplog.at_level("WARNING"):
         card = _parse_223_notification_xml(modified.encode("utf-8"))
 
-    assert card.data["status"] == TenderStatus.PUBLISHED
+    assert card.data["status"] == TenderStatus.UNKNOWN
     assert any("неизвестный код статуса" in rec.message for rec in caplog.records)
 
 
@@ -410,7 +452,7 @@ def test_extract_tender_defaults_maps_to_real_tender_columns():
     """
     extract_tender_defaults должен отдать словарь буквальных имён колонок
     модели Tender (как ждёт dedup.upsert_tender_from_card) — в т.ч. law
-    (FZ_223, не FZ_44) и source_url, собранный из ns2:urlEIS (href).
+    (FZ_223, не FZ_44) и source_url, собранный из ns2:urlVSRZ — прямой ссылки на ЭТП.
     """
     card = _parse_223_notification_xml(_SAMPLE_NOTICE_223_XML.encode("utf-8"))
     connector = Eis223Connector()
@@ -426,16 +468,78 @@ def test_extract_tender_defaults_maps_to_real_tender_columns():
     assert defaults["procedure_type"] == ProcedureType.SINGLE_SUPPLIER
     assert defaults["region"] == "САРАТОВСКАЯ ОБЛАСТЬ"
     assert defaults["okpd2"] == "26.20.40.111"
+    assert defaults["sme_only"] is True
+    assert defaults["participant_requirements"] == "Только субъекты МСП"
+    assert defaults["national_regime"] == ["restriction"]
+    assert defaults["delivery_region"] == "Саратовская обл"
     assert defaults["contact_person"] == "КУКУШКИН М. А."
     assert defaults["contact_phone"] == "+7 (8453) 568366"
     assert defaults["contact_email"] == "promeco-engels@yandex.ru"
-    assert "participant_requirements" not in defaults
+    assert defaults["participant_requirements"] == "Только субъекты МСП"
     assert defaults["platform_name"] == "РТС-тендер"
     assert defaults["platform_url"] == "www.rts-tender.ru"
     assert defaults["source_url"] == (
-        "https://lk.zakupki.gov.ru/223/purchase/private/purchase/notice-info/"
-        "details.html?noticeInfoId=20569460"
+        "https://223.rts-tender.ru/supplier/auction/Trade/View.aspx?Id=4125569"
     )
     # "href" — внутреннее имя поля в card.data, у самой модели Tender такой
     # колонки нет — defaults не должны его протащить как есть.
     assert "href" not in defaults
+
+
+
+def test_223_submission_start_date_preserves_date_only_flag():
+    from app.connectors.eis import _parse_date_with_time_flag
+
+    parsed, has_time = _parse_date_with_time_flag("2026-12-03")
+    assert parsed is not None
+    assert has_time is False
+
+
+
+def test_unknown_223_status_is_not_misclassified_as_published():
+    xml = _SAMPLE_NOTICE_223_XML.replace(
+        "<ns2:status>P</ns2:status>",
+        "<ns2:status>X</ns2:status>",
+    )
+    card = _parse_223_notification_xml(xml.encode("utf-8"))
+    defaults = Eis223Connector().extract_tender_defaults(card)
+    assert defaults["status"] == TenderStatus.UNKNOWN
+
+
+@pytest.mark.asyncio
+async def test_list_tenders_continues_when_one_223_notice_type_fails(monkeypatch, caplog):
+    connector = Eis223Connector()
+    monkeypatch.setattr(connector.settings, "eis_token", "test-token")
+    monkeypatch.setattr(connector.settings, "eis_org_region", "64")
+    monkeypatch.setattr(
+        connector.settings,
+        "eis_document_types_223",
+        ["brokenNoticeType", "purchaseNotice", "purchaseNoticeAESMBO"],
+    )
+
+    queried_types = []
+    downloaded_archives = []
+    archive_url = "https://example.invalid/223-notices.zip"
+
+    async def fake_fetch_archive_urls(*, exact_date, document_types=None):
+        document_type = document_types[0]
+        queried_types.append(document_type)
+        if document_type == "brokenNoticeType":
+            raise ConnectorUnavailableError("temporary EIS error")
+        return [archive_url]
+
+    async def fake_download_and_parse_archive(url):
+        downloaded_archives.append(url)
+        return []
+
+    monkeypatch.setattr(connector, "_fetch_archive_urls", fake_fetch_archive_urls)
+    monkeypatch.setattr(connector, "_download_and_parse_archive", fake_download_and_parse_archive)
+
+    with caplog.at_level("WARNING"):
+        refs = await connector.list_tenders()
+
+    assert queried_types == ["brokenNoticeType", "purchaseNotice", "purchaseNoticeAESMBO"]
+    # Один и тот же архив, возвращённый двумя типами, скачивается только один раз.
+    assert downloaded_archives == [archive_url]
+    assert refs == []
+    assert any("частичная загрузка" in record.message for record in caplog.records)

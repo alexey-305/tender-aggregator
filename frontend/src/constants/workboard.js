@@ -19,5 +19,5 @@ export const STATUS_ORDER = [
 export const TABS = [
   { code: "applications", label: "Подача заявок", statuses: ["analysis", "approval", "preparing_bid", "submitted"] },
   { code: "auction", label: "Аукцион", statuses: null },
-  { code: "contract", label: "Подписание контракта", statuses: ["won", "lost", "declined"] },
+  { code: "contract", label: "Подписание контракта", statuses: ["won"] },
 ];

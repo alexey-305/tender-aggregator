@@ -83,6 +83,8 @@ class ReminderItem:
     saved_tender_id: object
     tender: Tender
     deadline: datetime | date | None
+    deadline_has_time: bool = True
+    deadline_note: str | None = None
 
 
 def _as_aware_utc(value: datetime) -> datetime:
@@ -91,16 +93,56 @@ def _as_aware_utc(value: datetime) -> datetime:
     return value
 
 
+def _deadline_is_upcoming(value: datetime | date, has_time: bool, now: datetime) -> bool:
+    now_moscow = _as_aware_utc(now).astimezone(MOSCOW_TZ)
+    if isinstance(value, datetime):
+        aware = _as_aware_utc(value)
+        return aware > now if has_time else aware.astimezone(MOSCOW_TZ).date() >= now_moscow.date()
+    return value >= now_moscow.date()
+
+
+def _deadline_sort_key(item: ReminderItem):
+    if item.deadline is None:
+        return (1, datetime.max.replace(tzinfo=timezone.utc))
+    if isinstance(item.deadline, datetime):
+        value = _as_aware_utc(item.deadline).astimezone(MOSCOW_TZ)
+        if not item.deadline_has_time:
+            value = datetime.combine(value.date(), datetime.max.time(), tzinfo=MOSCOW_TZ)
+        return (0, value)
+    return (0, datetime.combine(item.deadline, datetime.max.time(), tzinfo=MOSCOW_TZ))
+
+
 def compute_contract_deadline(tender: Tender, protocol: TenderProtocol | None) -> date | None:
+    """Return only a deadline supported by source data and the applicable law.
+
+    223-FZ competitive procurement: the ordinary outer limit is 20 calendar
+    days from publication of the final protocol (part 15, article 3.2).
+    Approval/complaint cases have a separate five-day rule and are not inferred
+    without source evidence.
+
+    44-FZ: the supplier's signing period runs from publication of the contract
+    draft (normally five working days; for an electronic quotation, one working
+    day). The connector currently stores the final protocol but not the draft
+    publication timestamp, so deriving a due date from the protocol would be
+    misleading. Non-competitive 223-FZ procurements are governed by the
+    customer's procurement regulation and are not assigned a generic deadline.
+    """
     if protocol is None or protocol.published_at is None:
         return None
-    published = protocol.published_at
-    is_electronic_quotation_44fz = (
-        tender.law == TenderLaw.FZ_44 and tender.procedure_type == ProcedureType.REQUEST_FOR_QUOTATIONS
-    )
-    days = 1 if is_electronic_quotation_44fz else 2
-    return published.date() + timedelta(days=days)
+    if tender.law != TenderLaw.FZ_223:
+        return None
 
+    competitive_types = {
+        ProcedureType.ELECTRONIC_AUCTION,
+        ProcedureType.OPEN_TENDER,
+        ProcedureType.REQUEST_FOR_QUOTATIONS,
+        ProcedureType.REQUEST_FOR_PROPOSALS,
+    }
+    if tender.procedure_type not in competitive_types:
+        return None
+
+    published_moscow = _as_aware_utc(protocol.published_at).astimezone(MOSCOW_TZ)
+    return published_moscow.date() + timedelta(days=20)
 
 async def collect_reminders_for_account(session: AsyncSession, account_id) -> list[ReminderItem]:
     now = datetime.now(timezone.utc)
@@ -120,20 +162,55 @@ async def collect_reminders_for_account(session: AsyncSession, account_id) -> li
         if saved.status == WorkboardStatus.PREPARING_BID:
             items.append(
                 ReminderItem(
-                    kind="application", saved_tender_id=saved.id, tender=tender, deadline=tender.submission_end_date
+                    kind="application", saved_tender_id=saved.id, tender=tender, deadline=tender.submission_end_date,
+                    deadline_has_time=tender.submission_end_date_has_time
                 )
             )
         elif saved.status == WorkboardStatus.SUBMITTED:
             deadline = tender.procedure_date
-            if deadline is None or _as_aware_utc(deadline) > now:
-                items.append(ReminderItem(kind="auction", saved_tender_id=saved.id, tender=tender, deadline=deadline))
+            has_time = tender.procedure_date_has_time
+            # Без даты самой процедуры нельзя честно создать напоминание об
+            # аукционе: дата подведения итогов (results_date) не заменяет её.
+            if deadline is not None and _deadline_is_upcoming(deadline, has_time, now):
+                items.append(ReminderItem(kind="auction", saved_tender_id=saved.id, tender=tender, deadline=deadline, deadline_has_time=has_time))
         elif saved.status == WorkboardStatus.WON:
-            final_protocol = next((p for p in (tender.protocols or []) if p.protocol_type == "final"), None)
-            contract_deadline = compute_contract_deadline(tender, final_protocol)
-            if contract_deadline is not None:
-                items.append(
-                    ReminderItem(kind="contract", saved_tender_id=saved.id, tender=tender, deadline=contract_deadline)
+            protocols = tender.protocols or []
+            final_protocols = [
+                p for p in protocols
+                if p.protocol_type == "final" and p.published_at is not None
+            ]
+            final_protocol = max(final_protocols, key=lambda p: p.published_at) if final_protocols else None
+            if final_protocol is not None:
+                # Отменённый итоговый протокол не создаёт обязанности
+                # подписывать контракт. Синхронизируем это правило с
+                # contractSigningInfo() в карточке закупки.
+                is_cancelled = any(
+                    p.protocol_type == "cancellation"
+                    and p.protocol_number
+                    and p.protocol_number == final_protocol.protocol_number
+                    and (
+                        p.published_at is None
+                        or p.published_at >= final_protocol.published_at
+                    )
+                    for p in protocols
                 )
+                contract_deadline = (
+                    None if is_cancelled else compute_contract_deadline(tender, final_protocol)
+                )
+                if contract_deadline is not None:
+                    items.append(
+                        ReminderItem(
+                            kind="contract",
+                            saved_tender_id=saved.id,
+                            tender=tender,
+                            deadline=contract_deadline,
+                            deadline_has_time=False,
+                            deadline_note=(
+                                "ч. 15 ст. 3.2 223-ФЗ; обычный предельный срок, "
+                                "при одобрении или жалобе применяется специальное правило"
+                            ),
+                        )
+                    )
 
     return items
 
@@ -151,14 +228,18 @@ def build_digest(items: list[ReminderItem]) -> tuple[str, str]:
     subject = f"TenderOS: напоминаем, что пора заняться {_task_count_phrase(len(items))}"
 
     lines = [f"Напоминаем, что пора заняться {_task_count_phrase(len(items))}.", ""]
-    for item in sorted(items, key=lambda i: (i.deadline is None, i.deadline)):
+    for item in sorted(items, key=_deadline_sort_key):
         label = _KIND_LABELS[item.kind]
         if item.deadline is None:
             deadline_text = "срок пока не определён"
-        elif isinstance(item.deadline, datetime):
+        elif isinstance(item.deadline, datetime) and item.deadline_has_time:
             deadline_text = f"срок — {_as_aware_utc(item.deadline).astimezone(MOSCOW_TZ):%d.%m.%Y %H:%M} (МСК)"
+        elif isinstance(item.deadline, datetime):
+            deadline_text = f"срок — {_as_aware_utc(item.deadline).astimezone(MOSCOW_TZ):%d.%m.%Y}"
         else:
             deadline_text = f"срок — {item.deadline:%d.%m.%Y}"
+        if item.deadline_note:
+            deadline_text += f" ({item.deadline_note})"
         link = f"{settings.frontend_base_url}/?tender={item.tender.id}"
         lines.append(f"• [{label}] {item.tender.title or item.tender.subject} — {deadline_text}\n  {link}")
 
@@ -180,13 +261,16 @@ def should_send_digest_now(account: Account, now: datetime) -> bool:
     bucket = _notification_time_bucket(account.notification_time)
     if bucket is None:
         return False
-    now_moscow = now.astimezone(MOSCOW_TZ)
+    now_moscow = _as_aware_utc(now).astimezone(MOSCOW_TZ)
     if (now_moscow.hour, now_moscow.minute // CHECK_INTERVAL_MINUTES) != bucket:
         return False
 
     if account.last_digest_sent_at is not None:
         last_sent = _as_aware_utc(account.last_digest_sent_at)
-        days_since = (now.date() - last_sent.astimezone(MOSCOW_TZ).date()).days
+        # Сравниваем календарные даты в одном часовом поясе. Использование
+        # now.date() (UTC) ошибочно блокировало ежедневную отправку в первые
+        # три часа МСК, когда локальная дата уже сменилась, а UTC — ещё нет.
+        days_since = (now_moscow.date() - last_sent.astimezone(MOSCOW_TZ).date()).days
         if days_since < account.notification_frequency_days:
             return False
 
@@ -253,8 +337,17 @@ async def send_digest_for_account(session: AsyncSession, account: Account, now: 
 
 async def run_notification_digests(session: AsyncSession) -> int:
     now = datetime.now(timezone.utc)
+    # Блокировка строки аккаунта сериализует параллельные прогоны Celery:
+    # второй воркер пропустит уже обрабатываемый аккаунт и не отправит
+    # повторный дайджест в том же временном окне.
     accounts = (
-        (await session.execute(select(Account).where(Account.notifications_enabled.is_(True))))
+        (
+            await session.execute(
+                select(Account)
+                .where(Account.notifications_enabled.is_(True))
+                .with_for_update(skip_locked=True)
+            )
+        )
         .scalars()
         .all()
     )

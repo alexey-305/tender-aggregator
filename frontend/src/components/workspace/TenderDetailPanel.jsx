@@ -3,6 +3,7 @@ import { api, ApiError } from "../../api/client.js";
 import { STATUS_LABELS } from "../WorkboardColumn.jsx";
 import LabelChips from "../LabelChips.jsx";
 import { formatMoney, formatDate, formatDateTime, daysLeftLabel } from "../../utils/format.js";
+import CustomerAnalytics from "./CustomerAnalytics.jsx";
 
 // Правая колонка — ровно половина ширины экрана (workspace__detail в
 // styles.css), карточка закупки, вдохновлённая Тендерпланом, но не копия
@@ -49,8 +50,76 @@ const SECTION_ICONS = {
   "Итоги определения поставщика": "🏆",
   "Протокол": "📋",
   "Документы": "📎",
+  "История изменений": "🕘",
   "Метки": "🏷️",
 };
+
+function contractSigningInfo(tender, protocols) {
+  const protocol = protocols.find((item) => item.protocol_type === "final" && item.published_at);
+  if (!protocol) return null;
+  const cancellation = protocols.find((item) =>
+    item.protocol_type === "cancellation"
+    && item.protocol_number
+    && item.protocol_number === protocol.protocol_number
+    && (
+      !item.published_at
+      || new Date(item.published_at).getTime() >= new Date(protocol.published_at).getTime()
+    )
+  );
+  if (cancellation) {
+    const cancelledAt = cancellation.cancellation_date || cancellation.published_at;
+    return `Итоговый протокол отменён${cancelledAt ? ` ${formatDateTime(cancelledAt)}` : ""}${cancellation.cancellation_reason ? `: ${cancellation.cancellation_reason}` : ""}. Срок подписания по отменённому протоколу не рассчитывается.`;
+  }
+  if (tender.law === "44-ФЗ") {
+    const participantPeriod = tender.procedure_type === "запрос котировок"
+      ? "1 рабочий день"
+      : "5 рабочих дней";
+    return `По 44-ФЗ срок участника считается от даты размещения проекта контракта на ЭТП: ${participantPeriod}. Источник не передал дату размещения проекта, поэтому точная дата не рассчитывается.`;
+  }
+  if (tender.law === "223-ФЗ") {
+    const competitive = [
+      "электронный аукцион",
+      "открытый конкурс",
+      "запрос котировок",
+      "запрос предложений",
+    ].includes(tender.procedure_type);
+    if (!competitive) {
+      return "Для неконкурентного или нераспознанного способа закупки срок определяется положением о закупке заказчика и условиями извещения; универсальная дата не рассчитывается.";
+    }
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Europe/Moscow",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date(protocol.published_at));
+    const dateParts = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    const deadline = new Date(Date.UTC(
+      Number(dateParts.year),
+      Number(dateParts.month) - 1,
+      Number(dateParts.day),
+    ));
+    deadline.setUTCDate(deadline.getUTCDate() + 20);
+    const dateText = new Intl.DateTimeFormat("ru-RU", {
+      dateStyle: "long",
+      timeZone: "UTC",
+    }).format(deadline);
+    return `Обычный предельный срок — ${dateText} (20 календарных дней от итогового протокола, ч. 15 ст. 3.2 223-ФЗ). При одобрении органом управления или обжаловании применяется специальное правило.`;
+  }
+  return null;
+}
+
+function highlightDocumentSnippet(snippet, matchedTerm) {
+  if (!snippet || !matchedTerm) return snippet;
+  const index = snippet.toLocaleLowerCase("ru-RU").indexOf(matchedTerm.toLocaleLowerCase("ru-RU"));
+  if (index < 0) return snippet;
+  return (
+    <>
+      {snippet.slice(0, index)}
+      <mark>{snippet.slice(index, index + matchedTerm.length)}</mark>
+      {snippet.slice(index + matchedTerm.length)}
+    </>
+  );
+}
 
 function SectionTitle({ children }) {
   // children иногда приходит не одной строкой, а массивом JSX-узлов (когда в
@@ -95,6 +164,8 @@ function formatProcedureDateTime(value, hasTime) {
 
 export default function TenderDetailPanel({
   tenderId,
+  documentMatches = [],
+  relevance = null,
   savedTender,
   enabledQuickStatuses,
   statusColors,
@@ -105,6 +176,7 @@ export default function TenderDetailPanel({
   const [tender, setTender] = useState(null);
   const [documents, setDocuments] = useState([]);
   const [protocols, setProtocols] = useState([]);
+  const [changes, setChanges] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [statusBusy, setStatusBusy] = useState(false);
@@ -121,12 +193,14 @@ export default function TenderDetailPanel({
       api.getTender(tenderId),
       api.listTenderDocuments(tenderId).catch(() => []),
       api.listTenderProtocols(tenderId).catch(() => []),
+      api.listTenderChanges(tenderId).catch(() => []),
     ])
-      .then(([t, docs, protocolRows]) => {
+      .then(([t, docs, protocolRows, changeRows]) => {
         if (cancelled) return;
         setTender(t);
         setDocuments(docs);
         setProtocols(protocolRows);
+        setChanges(changeRows);
       })
       .catch((err) => {
         if (err instanceof ApiError && err.status === 401) return;
@@ -218,8 +292,8 @@ export default function TenderDetailPanel({
               <div className="detail-key-fact__value">
                 {tender.submission_end_date ? (
                   <>
-                    {formatDateTime(tender.submission_end_date)}
-                    <span className="detail-key-fact__sub">{daysLeftLabel(tender.submission_end_date)}</span>
+                    {formatProcedureDateTime(tender.submission_end_date, tender.submission_end_date_has_time)}
+                    <span className="detail-key-fact__sub">{daysLeftLabel(tender.submission_end_date, tender.submission_end_date_has_time)}</span>
                   </>
                 ) : (
                   "—"
@@ -241,48 +315,117 @@ export default function TenderDetailPanel({
             <div className="detail-key-fact">
               <div className="detail-key-fact__label">Обеспечение заявки</div>
               <div className="detail-key-fact__value">
-                {tender.bid_security_amount
-                  ? formatMoney(tender.bid_security_amount, tender.currency)
-                  : !isFz44
-                  ? "Указано в документации"
-                  : "—"}
+                {tender.bid_security_required === false
+                  ? "Не требуется"
+                  : tender.bid_security_amount != null && Number(tender.bid_security_amount) > 0
+                    ? formatMoney(tender.bid_security_amount, tender.currency)
+                    : tender.bid_security_required === true
+                      ? "Требуется, сумма не указана"
+                      : !isFz44 ? "Указано в документации" : "—"}
+              </div>
+            </div>
+            <div className="detail-key-fact">
+              <div className="detail-key-fact__label">Процент обеспечения заявки</div>
+              <div className="detail-key-fact__value">
+                {tender.bid_security_percent != null
+                  ? `${tender.bid_security_percent}%`
+                  : !isFz44 ? "Указано в документации" : "—"}
               </div>
             </div>
             <div className="detail-key-fact">
               <div className="detail-key-fact__label">Обеспечение исполнения контракта</div>
               <div className="detail-key-fact__value">
-                {tender.contract_security_amount
-                  ? formatMoney(tender.contract_security_amount, tender.currency)
-                  : !isFz44
-                  ? "Указано в документации"
-                  : "—"}
+                {tender.contract_security_required === false
+                  ? "Не требуется"
+                  : tender.contract_security_amount != null && Number(tender.contract_security_amount) > 0
+                    ? formatMoney(tender.contract_security_amount, tender.currency)
+                    : tender.contract_security_required === true
+                      ? "Требуется, сумма не указана"
+                      : !isFz44 ? "Указано в документации" : "—"}
               </div>
             </div>
-
-            {/* Правки пользователя, п.5: "Площадка" — кликабельная ссылка на
-               страницу ИМЕННО этой закупки (tender.source_url — commonInfo/
-               href источника), а не на домашнюю страницу площадки
-               (platform.url, см. ElectronicPlatformOut) — текст ссылки при
-               этом остаётся названием площадки, а не её хоумпейджем. */}
+            <div className="detail-key-fact">
+              <div className="detail-key-fact__label">Процент обеспечения контракта</div>
+              <div className="detail-key-fact__value">
+                {tender.contract_security_percent != null
+                  ? `${tender.contract_security_percent}%`
+                  : !isFz44 ? "Указано в документации" : "—"}
+              </div>
+            </div>
+            <div className="detail-key-fact">
+              <div className="detail-key-fact__label">Независимая гарантия</div>
+              <div className="detail-key-fact__value">
+                {tender.independent_guarantee_required === true
+                  ? "Требуется"
+                  : tender.independent_guarantee_required === false
+                    ? "Не требуется"
+                    : !isFz44 ? "Указано в документации" : "—"}
+              </div>
+            </div>
+            {tender.bid_security_form && (
+              <div className="detail-key-fact">
+                <div className="detail-key-fact__label">Форма обеспечения заявки</div>
+                <div className="detail-key-fact__value">{tender.bid_security_form}</div>
+              </div>
+            )}
+            {tender.contract_security_form && (
+              <div className="detail-key-fact">
+                <div className="detail-key-fact__label">Форма обеспечения контракта</div>
+                <div className="detail-key-fact__value">{tender.contract_security_form}</div>
+              </div>
+            )}
             <div className="detail-key-fact">
               <div className="detail-key-fact__label">Площадка</div>
-              <div className="detail-key-fact__value">
-                {tender.platform?.name ? (
-                  tender.source_url ? (
-                    <a href={tender.source_url} target="_blank" rel="noreferrer">
-                      {tender.platform.name}
-                    </a>
-                  ) : (
-                    tender.platform.name
-                  )
-                ) : (
-                  "—"
-                )}
-              </div>
+              <div className="detail-key-fact__value">{tender.platform?.name || "—"}</div>
             </div>
+            {tender.source_url && (
+              <div className="detail-key-fact">
+                <div className="detail-key-fact__label">Ссылка на извещение</div>
+                <div className="detail-key-fact__value">
+                  <a href={tender.source_url} target="_blank" rel="noreferrer">Открыть извещение</a>
+                </div>
+              </div>
+            )}
           </div>
 
-          {renderOrderedBlocks(tender, documents, protocols, isFz44)}
+          {documentMatches.length > 0 && (
+            <section className="detail-section detail-document-matches">
+              <SectionTitle>Совпадения в документации ({documentMatches.length})</SectionTitle>
+              {documentMatches.map((match, index) => (
+                <article className="detail-document-match" key={match.document_id || index}>
+                  <div className="detail-document-match__heading">
+                    {match.file_url ? (
+                      <a href={match.file_url} target="_blank" rel="noreferrer">{match.file_name}</a>
+                    ) : (
+                      <strong>{match.file_name}</strong>
+                    )}
+                    {match.page_number ? <span>стр. {match.page_number}</span> : null}
+                  </div>
+                  <div className="detail-document-match__term">
+                    Совпадение: <strong>{match.matched_term}</strong>
+                    {match.match_type === "wordform" ? " · словоформа" : match.match_type === "synonym" ? " · синоним" : ""}
+                  </div>
+                  <p>{highlightDocumentSnippet(match.snippet, match.matched_term)}</p>
+                </article>
+              ))}
+            </section>
+          )}
+          {relevance && (
+            <section className="detail-section detail-profile-relevance">
+              <SectionTitle>Соответствие поисковому профилю: {relevance.score}%</SectionTitle>
+              {relevance.reasons?.length > 0 && (
+                <ul>{relevance.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul>
+              )}
+              {relevance.unknown_fields?.length > 0 && (
+                <p className="detail-profile-relevance__unknown">
+                  Не определено в структурированных данных: {relevance.unknown_fields.join(", ")}.
+                  Проверьте соответствующие разделы документации.
+                </p>
+              )}
+            </section>
+          )}
+          <TenderAIAnalysis tenderId={tender.id} documents={documents} />
+          {renderOrderedBlocks(tender, documents, protocols, isFz44, changes)}
         </div>
 
         <aside className="detail-rail">
@@ -356,7 +499,7 @@ export default function TenderDetailPanel({
 // Блоки собраны в словарь и расставляются по одному из двух порядков (см.
 // комментарий в начале файла) — так порядок виден одним взглядом в
 // _FZ44_ORDER/_OTHER_ORDER, а не угадывается по расположению JSX ниже.
-function renderOrderedBlocks(tender, documents, protocols, isFz44) {
+function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = []) {
   const blocks = {
     customer: (tender.customer || tender.delivery_address) && (
       <div className="detail-section" key="customer">
@@ -368,6 +511,7 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44) {
             <Row label="ОГРН" value={tender.customer.ogrn} />
             <Row label="Регион" value={tender.customer.region} />
             <Row label="Юридический адрес" value={tender.customer.legal_address} />
+            <CustomerAnalytics customerId={tender.customer.id} />
           </>
         )}
         <Row label="Место поставки" value={tender.delivery_address} />
@@ -397,6 +541,7 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44) {
             <tr>
               <th>№</th>
               <th>Предмет</th>
+              <th>Категория</th>
               <th>ОКПД2</th>
               <th>Кол-во</th>
               <th>НМЦК</th>
@@ -406,7 +551,23 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44) {
             {tender.lots.map((lot) => (
               <tr key={lot.id}>
                 <td>{lot.lot_number}</td>
-                <td>{lot.subject}</td>
+                <td>
+                  <div>{lot.subject}</div>
+                  {lot.items?.length > 0 && (
+                    <div className="detail-lot-items">
+                      {lot.items.map((item, index) => (
+                        <div className="detail-lot-items__item" key={item.guid || item.ordinal_number || index}>
+                          <span>{item.ordinal_number || index + 1}. {item.name || "Позиция"}</span>
+                          {item.okpd2 && <span>ОКПД2: {item.okpd2}</span>}
+                          {item.quantity != null && (
+                            <span>{item.quantity} {item.unit || ""}</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </td>
+                <td>{({ goods: "Товар", work: "Работа", service: "Услуга" })[lot.procurement_category] || "Не определено"}</td>
                 <td>{lot.okpd2 || "—"}</td>
                 <td>{lot.quantity ? `${lot.quantity} ${lot.unit || ""}` : "—"}</td>
                 <td>{formatMoney(lot.nmck, tender.currency)}</td>
@@ -426,8 +587,8 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44) {
       <div className="detail-section" key="schedule">
         <SectionTitle>Полный график дат</SectionTitle>
         <Row label="Публикация" value={formatDate(tender.publish_date)} />
-        <Row label="Начало подачи заявок" value={formatDateTime(tender.submission_start_date)} />
-        <Row label="Окончание подачи заявок" value={formatDateTime(tender.submission_end_date)} />
+        <Row label="Начало подачи заявок" value={formatProcedureDateTime(tender.submission_start_date, tender.submission_start_date_has_time)} />
+        <Row label="Окончание подачи заявок" value={formatProcedureDateTime(tender.submission_end_date, tender.submission_end_date_has_time)} />
         {/* Правки пользователя, п.6: не дорисовываем 00:00, которого нет в
            источнике — см. formatProcedureDateTime и *_has_time флаги. */}
         <Row label="Дата проведения процедуры" value={formatProcedureDateTime(tender.procedure_date, tender.procedure_date_has_time)} />
@@ -455,6 +616,12 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44) {
     advantages: isFz44 && tender.advantages && (
       <div className="detail-section" key="advantages">
         <SectionTitle>Преимущества и льготы</SectionTitle>
+        <Row label="Условия участия СМП" value={({ exclusive: "Только для СМП", required_involvement: "Требуется привлечение СМП", unrestricted: "Не ограничено участием только СМП" })[tender.sme_participation_mode] || "Не определено"} />
+        <Row label="Направление закупки" value={({ equipment: "Поставка оборудования", materials: "Поставка материалов", construction: "Строительно-монтажные работы", services: "Оказание услуг" })[tender.procurement_direction] || "Не определено"} />
+        <Row label="Национальный режим" value={tender.national_regime_known == null ? "Не определено" : (tender.national_regime || []).length ? tender.national_regime.join(", ") : "Не установлен"} />
+        <Row label="Основание" value={tender.national_regime_basis} />
+        <Row label="Национальный режим" value={tender.national_regime_known == null ? "Не определено" : (tender.national_regime || []).length ? tender.national_regime.join(", ") : "Не установлен"} />
+        <Row label="Основание" value={tender.national_regime_basis} />
         <p className="detail-text">{tender.advantages}</p>
       </div>
     ),
@@ -468,18 +635,63 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44) {
       </div>
     ),
 
-    // Протокол подведения итогов (построчно: комиссия + заявки) — честно
-    // обезличенный документ ЕИС (epProtocolEF2020Final): нет названия/ИНН
-    // участника, только номер заявки, цена и место. Заполняется отдельным
-    // проходом синхронизации (python -m app.sync eis --protocols), поэтому
-    // блок просто не показывается, пока протокол не подтянут.
-    protocol: protocols.length > 0 && (
+    // Протоколы 44-ФЗ и 223-ФЗ приходят через единый API.
+    protocol: (protocols.length > 0 || tender.law === "223-ФЗ") && (
       <div className="detail-section" key="protocol">
-        <SectionTitle>Протокол подведения итогов</SectionTitle>
-        {protocols.map((p) => (
+        <SectionTitle>Протоколы и результаты ({protocols.length})</SectionTitle>
+        {protocols.length === 0 ? (
+          <p className="page__hint">
+            Пока нет загруженных протоколов. Для 223-ФЗ ЕИС проверяется отдельным ежедневным проходом;
+            отсутствие записи здесь не подтверждает отсутствие опубликованного документа.
+          </p>
+        ) : protocols.map((p) => (
           <div key={p.id} className="detail-protocol">
+            {p.source_type_name && (
+              <div className="detail-protocol__subtitle">{p.source_type_name}</div>
+            )}
             <Row label="Номер протокола" value={p.protocol_number} />
-            <Row label="Дата" value={formatDateTime(p.published_at)} />
+            <Row label="Дата публикации" value={formatDateTime(p.published_at)} />
+            <Row label="Тип документа ЕИС" value={p.source_document_type} />
+            <Row label="Код формы" value={p.source_type_code} />
+            {p.protocol_type === "cancellation" && (
+              <>
+                <Row label="Дата отмены" value={formatDateTime(p.cancellation_date)} />
+                <Row label="Причина отмены" value={p.cancellation_reason || "Не указана в XML"} />
+              </>
+            )}
+
+            {(p.attachments?.length > 0 || p.file_url) && (
+              <div className="detail-protocol__attachments">
+                <div className="detail-protocol__subtitle">Файлы протокола</div>
+                <ul className="detail-documents">
+                  {(p.attachments?.length ? p.attachments : [{ file_name: "Файл протокола", url: p.file_url }]).map((file, i) => (
+                    <li key={file.content_uid || file.url || i}>
+                      {file.url ? (
+                        <a href={file.url} target="_blank" rel="noreferrer">
+                          {file.file_name || file.doc_kind_name || "Открыть документ"}
+                        </a>
+                      ) : (
+                        <span>{file.file_name || file.doc_kind_name || "Документ без ссылки"}</span>
+                      )}
+                      {file.doc_kind_name && <span className="detail-document__version">{file.doc_kind_name}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {p.lots?.length > 0 && (
+              <div className="detail-protocol__subtitle">
+                Лоты: {p.lots.map((lot) => lot.subject).filter(Boolean).join("; ")}
+              </div>
+            )}
+
+            {p.raw_data && (
+              <details className="detail-protocol__raw">
+                <summary>Полная структура XML и вкладок ЕИС</summary>
+                <pre>{JSON.stringify(p.raw_data, null, 2)}</pre>
+              </details>
+            )}
 
             {p.commission_members?.length > 0 && (
               <>
@@ -498,34 +710,85 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44) {
             {p.applications?.length > 0 && (
               <>
                 <div className="detail-protocol__subtitle">
-                  Заявки ({p.applications.length}) — участники обезличены самим документом ЕИС
+                  Заявки ({p.applications.length})
                 </div>
-                <table className="detail-protocol__applications">
-                  <thead>
-                    <tr>
-                      <th>Место</th>
-                      <th>№ заявки</th>
-                      <th>Подана</th>
-                      <th>Цена</th>
-                      <th>Допуск</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[...p.applications]
-                      .sort((a, b) => (a.rating ?? 999) - (b.rating ?? 999))
-                      .map((a) => (
-                        <tr key={a.app_number} className={a.rating === 1 ? "detail-protocol__winner-row" : ""}>
-                          <td>{a.rating ?? "—"}</td>
-                          <td>{a.app_number}</td>
-                          <td>{formatDateTime(a.app_date)}</td>
-                          <td>{a.final_price ? formatMoney(a.final_price, tender.currency) : "—"}</td>
-                          <td>{a.admitted ? "Допущена" : "Отклонена"}</td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
+                <div className="detail-table-wrap">
+                  <table className="detail-protocol__applications">
+                    <thead>
+                      <tr>
+                        <th>Рейтинг</th>
+                        <th>Лот</th>
+                        <th>№ заявки</th>
+                        <th>Участник</th>
+                        <th>Подана</th>
+                        <th>Цена</th>
+                        <th>Допуск</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[...p.applications]
+                        .sort((a, b) => (a.rating ?? 999) - (b.rating ?? 999))
+                        .map((a, i) => {
+                          const supplier = a.supplier || {};
+                          const supplierInfo = supplier.mainInfo || supplier;
+                          const supplierName = supplierInfo.name || supplierInfo.fullName || supplierInfo.shortName;
+                          const supplierInn = supplierInfo.inn;
+                          const supplierLabel = [
+                            supplierName,
+                            supplierInn ? `ИНН ${supplierInn}` : null,
+                          ].filter(Boolean).join(" · ") || "Не раскрыт в XML ЕИС";
+                          const price = a.final_price ?? a.price ?? a.last_price;
+                          const admission = a.admitted === true
+                            ? "Допущена"
+                            : a.admitted === false
+                              ? "Отклонена"
+                              : (a.accepted_raw || "Не указано");
+                          return (
+                            <tr
+                              key={`${a.app_number || "app"}-${i}`}
+                              className={a.is_winner === true || a.rating === 1 ? "detail-protocol__winner-row" : ""}
+                            >
+                              <td>{a.rating ?? "—"}</td>
+                              <td>{a.lot_subject || a.lot_number || "—"}</td>
+                              <td>{a.app_number || "—"}</td>
+                              <td>{supplierLabel}</td>
+                              <td>{formatDateTime(a.app_date)}</td>
+                              <td>{price != null ? formatMoney(price, tender.currency) : "—"}</td>
+                              <td>{admission}</td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
               </>
             )}
+          </div>
+        ))}
+      </div>
+    ),
+
+    history: changes.length > 0 && (
+      <div className="detail-section" key="history">
+        <SectionTitle>История изменений ({changes.length})</SectionTitle>
+        {changes.map((change) => (
+          <div className="detail-change" key={change.id}>
+            <time>{formatDateTime(change.detected_at)}</time>
+            <strong>{({
+              nmck: "НМЦК",
+              submission_end_date: "Срок подачи заявок",
+              document: "Добавлен документ",
+              document_version: "Обновлена версия документа",
+              lot_added: "Добавлена позиция",
+              protocol: "Обновлён протокол",
+              final_price: "Итоговая цена",
+              participants_count: "Количество участников",
+              winner_organization: "Победитель закупки",
+              payment_terms: "Условия оплаты",
+              advance_percent: "Аванс",
+              independent_guarantee_required: "Независимая гарантия",
+            })[change.field_name] || change.field_name}</strong>
+            <span>{change.old_value ? `Было: ${change.old_value} → ` : ""}{change.new_value || "Значение изменено"}</span>
           </div>
         ))}
       </div>
@@ -536,10 +799,19 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44) {
         <SectionTitle>Документы ({documents.length})</SectionTitle>
         <ul className="detail-documents">
           {documents.map((doc) => (
-            <li key={doc.id}>
+            <li key={doc.id} className={doc.is_current === false ? "detail-document--old" : ""}>
               <a href={doc.file_url} target="_blank" rel="noreferrer">
                 {doc.file_name}
               </a>
+              <span className="detail-document__version">
+                v{doc.version_number || 1}{doc.is_current === false ? " · предыдущая версия" : " · актуальная"}
+                {doc.is_indexed ? " · текст извлечён" : doc.processing_error ? " · не обработан" : " · ожидает обработки"}
+              </span>
+              {doc.processing_error && (
+                <span className="detail-document__processing-error" title={doc.processing_error}>
+                  {doc.processing_error}
+                </span>
+              )}
             </li>
           ))}
         </ul>
@@ -547,9 +819,183 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44) {
     ),
   };
 
+  const contractInfo = contractSigningInfo(tender, protocols);
+  if (contractInfo) {
+    blocks.contract_deadline = (
+      <div className="detail-section" key="contract_deadline">
+        <SectionTitle>Срок подписания контракта</SectionTitle>
+        <p className="detail-text">{contractInfo}</p>
+      </div>
+    );
+  }
+
   const order = isFz44
-    ? ["customer", "contacts", "lots", "schedule", "description", "requirements", "advantages", "results", "protocol", "documents"]
-    : ["schedule", "customer", "contacts", "lots", "description", "requirements", "results", "protocol", "documents"];
+    ? ["customer", "contacts", "lots", "schedule", "contract_deadline", "description", "requirements", "advantages", "results", "protocol", "history", "documents"]
+    : ["schedule", "contract_deadline", "customer", "contacts", "lots", "description", "requirements", "results", "protocol", "history", "documents"];
 
   return order.map((key) => blocks[key]).filter(Boolean);
+}
+
+
+
+function TenderAIAnalysis({ tenderId, documents }) {
+  const [reports, setReports] = useState([]);
+  const [activeReport, setActiveReport] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [question, setQuestion] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  const loadMessages = async (reportId) => {
+    if (!reportId) return;
+    try {
+      setMessages(await api.listAIChatMessages(reportId));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось загрузить историю чата");
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    setError(null);
+    setReports([]);
+    setActiveReport(null);
+    setMessages([]);
+    api.listAIReports(tenderId).then((rows) => {
+      if (cancelled) return;
+      setReports(rows);
+      if (rows.length) {
+        setActiveReport(rows[0]);
+        api.listAIChatMessages(rows[0].id).then((items) => {
+          if (!cancelled) setMessages(items);
+        }).catch(() => {});
+      }
+    }).catch((err) => {
+      if (!cancelled) setError(err instanceof ApiError ? err.message : "Не удалось загрузить AI-отчёты");
+    });
+    return () => { cancelled = true; };
+  }, [tenderId]);
+
+  const generate = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const report = await api.createAIReport(tenderId);
+      setReports((prev) => [report, ...prev]);
+      setActiveReport(report);
+      setMessages([]);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось сформировать AI-анализ");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const ask = async (event) => {
+    event.preventDefault();
+    const text = question.trim();
+    if (!text || !activeReport) return;
+    setChatBusy(true);
+    setError(null);
+    try {
+      await api.sendAIChatMessage(activeReport.id, text);
+      setQuestion("");
+      await loadMessages(activeReport.id);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось отправить вопрос");
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
+  const sections = [
+    ["procurement_items", "Предмет закупки и характеристики"],
+    ["requirements", "Требования к участнику"],
+    ["participant_requirements", "Опыт, лицензии и дополнительные требования"],
+    ["execution_conditions", "Условия исполнения"],
+    ["risks", "Риски"],
+    ["key_dates", "Сроки и даты"],
+    ["security", "Обеспечение"],
+    ["financial_conditions", "Финансовые условия"],
+  ];
+
+  return (
+    <section className="detail-section ai-analysis">
+      <div className="detail-section__title">AI-анализ документации</div>
+      <p className="ai-analysis__hint">
+        Анализируются только документы, из которых уже извлечён текст. Каждый вывод должен содержать ссылку на документ и подтверждающую цитату.
+      </p>
+      <div className="ai-analysis__toolbar">
+        <button type="button" className="detail-rail__action" onClick={generate} disabled={busy || !documents.some((doc) => doc.is_indexed)}>
+          {busy ? "Формирование…" : activeReport ? "Сформировать новый анализ" : "Сформировать анализ"}
+        </button>
+        {reports.length > 1 && (
+          <select
+            value={activeReport?.id || ""}
+            onChange={(e) => {
+              const selected = reports.find((report) => report.id === e.target.value);
+              setActiveReport(selected || null);
+              loadMessages(selected?.id);
+            }}
+          >
+            {reports.map((report) => (
+              <option key={report.id} value={report.id}>
+                {new Date(report.generated_at).toLocaleString("ru-RU")}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      {!documents.some((doc) => doc.is_indexed) && (
+        <div className="ai-analysis__hint">Пока нет обработанных документов. Анализ станет доступен после извлечения текста из вложений.</div>
+      )}
+      {error && <div className="ai-analysis__error">{error}</div>}
+      {activeReport && (
+        <>
+          <p className="ai-analysis__summary">{activeReport.structured_result?.summary}</p>
+          {sections.map(([key, title]) => {
+            const items = activeReport.structured_result?.[key] || [];
+            if (!items.length) return null;
+            return (
+              <div className="ai-analysis__group" key={key}>
+                <h4>{title}</h4>
+                {items.map((item, index) => {
+                  const doc = documents.find((row) => row.id === item.source_document_id);
+                  return (
+                    <article className="ai-analysis__item" key={index}>
+                      <div>
+                        {item.text || item.name || "Позиция документации"}
+                        {item.value ? `: ${item.value}` : ""}
+                        {item.characteristics ? ` · ${item.characteristics}` : ""}
+                        {item.quantity != null ? ` · Количество: ${item.quantity} ${item.unit || ""}` : ""}
+                      </div>
+                      <div className="ai-analysis__citation">
+                        {doc ? <a href={doc.file_url} target="_blank" rel="noreferrer">{doc.file_name}</a> : "Документ-источник"}
+                        {item.page_number ? <> · стр. {item.page_number}</> : null}
+                        {item.quote ? <> — «{item.quote}»</> : null}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            );
+          })}
+          <div className="ai-analysis__chat">
+            <h4>Вопрос по документации</h4>
+            {messages.map((message) => (
+              <div className={`ai-analysis__message ai-analysis__message--${message.role}`} key={message.id}>
+                <strong>{message.role === "user" ? "Вы" : "AI"}</strong>
+                <div>{message.content}</div>
+              </div>
+            ))}
+            <form onSubmit={ask} className="ai-analysis__ask">
+              <input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Задайте вопрос по условиям закупки…" />
+              <button type="submit" disabled={chatBusy || !question.trim()}>{chatBusy ? "Отправка…" : "Спросить"}</button>
+            </form>
+          </div>
+        </>
+      )}
+    </section>
+  );
 }

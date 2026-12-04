@@ -82,6 +82,37 @@ export const api = {
     request(`/tenders/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   listTenderDocuments: (id) => request(`/tenders/${id}/documents`),
   listTenderProtocols: (id) => request(`/tenders/${id}/protocols`),
+  listTenderChanges: (id) => request(`/tenders/${id}/changes`),
+  downloadTenders: async (ids, columns) => {
+    const token = getToken();
+    const response = await fetch(`${BASE_URL}/tenders/export.xlsx`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ ids, columns }),
+    });
+    if (!response.ok) {
+      let message = response.statusText;
+      try { message = (await response.json()).detail || message; } catch {}
+      throw new ApiError(response.status, message);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "tenderos-export.xlsx";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  },
+  createAIReport: (tenderId) => request(`/tenders/${tenderId}/ai-reports`, { method: "POST" }),
+  listAIReports: (tenderId) => request(`/tenders/${tenderId}/ai-reports`),
+  listAIChatMessages: (reportId) => request(`/ai-reports/${reportId}/messages`),
+  sendAIChatMessage: (reportId, content) =>
+    request(`/ai-reports/${reportId}/messages`, { method: "POST", body: JSON.stringify({ content }) }),
 
   // --- рабочая доска (канбан "Мои тендеры") ---
   listSavedTenders: () => request("/saved-tenders"),
@@ -92,8 +123,11 @@ export const api = {
 
   // --- сохранённые поисковые шаблоны (мониторинг) ---
   listSearchTemplates: () => request("/search-templates"),
+  getSearchDictionaries: () => request("/search-metadata/dictionaries"),
   createSearchTemplate: (payload) =>
     request("/search-templates", { method: "POST", body: JSON.stringify(payload) }),
+  updateSearchTemplate: (id, payload) =>
+    request(`/search-templates/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   deleteSearchTemplate: (id) => request(`/search-templates/${id}`, { method: "DELETE" }),
   // Прогон сохранённого шаблона — совпадающие закупки (средняя колонка
   // рабочего пространства, см. WorkspacePage.jsx).
@@ -108,6 +142,13 @@ export const api = {
   listSources: () => request("/sources"),
   syncSource: (code) => request(`/sources/${code}/sync`, { method: "POST" }),
 
+  getAnalytics: () => request("/analytics/overview"),
+  getCustomerAnalytics: (id) => request(`/analytics/customers/${id}`),
+  getCompetitorAnalytics: (okpd2Prefix = "") => request(`/analytics/competitors${okpd2Prefix ? `?okpd2_prefix=${encodeURIComponent(okpd2Prefix)}` : ""}`),
+  listNotifications: (unreadOnly = false) => request(`/notifications${unreadOnly ? "?unread_only=true" : ""}`),
+  getUnreadNotificationCount: () => request("/notifications/unread-count"),
+  markNotificationRead: (id) => request(`/notifications/${id}/read`, { method: "PATCH" }),
+  markAllNotificationsRead: () => request("/notifications/read-all", { method: "POST" }),
   calculateNmck: (payload) =>
     request("/nmck/calculate", { method: "POST", body: JSON.stringify(payload) }),
 };

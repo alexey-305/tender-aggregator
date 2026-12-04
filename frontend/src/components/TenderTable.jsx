@@ -30,7 +30,7 @@ function formatDate(value) {
   );
 }
 
-export default function TenderTable({ tenders, onToggleFavorite, onAddToWorkboard, addedIds, documentSnippets }) {
+export default function TenderTable({ tenders, onToggleFavorite, onAddToWorkboard, addedIds, documentSnippets, compareIds = new Set(), onToggleCompare }) {
   if (!tenders.length) {
     return <div className="empty-state">Тендеры не найдены — измените фильтры.</div>;
   }
@@ -40,6 +40,7 @@ export default function TenderTable({ tenders, onToggleFavorite, onAddToWorkboar
       <thead>
         <tr>
           <th></th>
+          {onToggleCompare && <th>Выбрать</th>}
           <th>Номер / Закон</th>
           <th>Предмет закупки</th>
           <th>Заказчик</th>
@@ -63,6 +64,16 @@ export default function TenderTable({ tenders, onToggleFavorite, onAddToWorkboar
                 {t.is_favorite ? "★" : "☆"}
               </button>
             </td>
+            {onToggleCompare && (
+              <td>
+                <input
+                  type="checkbox"
+                  aria-label={`Добавить закупку ${t.registry_number} к сравнению`}
+                  checked={compareIds.has(t.id)}
+                  onChange={() => onToggleCompare(t)}
+                />
+              </td>
+            )}
             <td>
               <div className="tender-table__number">{t.registry_number}</div>
               <div className="tender-table__law">{t.law}</div>

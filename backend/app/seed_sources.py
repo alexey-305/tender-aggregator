@@ -36,6 +36,34 @@ SOURCES = [
         unavailability_reason="См. источник 'eis' — тот же EIS_TOKEN/EIS_ORG_REGION",
     ),
     dict(
+        code="eis615",
+        name="ЕИС — закупки по ПП РФ № 615",
+        source_type=SourceType.EIS,
+        status=SourceStatus.NOT_CONNECTED,
+        fetch_method=(
+            "Официальный SOAP-интерфейс ЕИС, subsystemType=PPRF615, "
+            "documentType44=pprf615NotificationEF/pprf615NotificationPO; "
+            "тот же GOST-TLS туннель и EIS_TOKEN"
+        ),
+        unavailability_reason="Требуются EIS_TOKEN и EIS_ORG_REGION из backend/.env",
+    ),
+    dict(
+        code="eis_plans",
+        name="ЕИС — планы-графики",
+        source_type=SourceType.EIS,
+        status=SourceStatus.NOT_CONNECTED,
+        fetch_method="ЕИС SOAP: документы purchasePlan подсистем PRIZ/RPZ223",
+        unavailability_reason="Для планов-графиков требуется отдельный XML-парсер и синхронизация; извещения не подменяют плановые позиции",
+    ),
+    dict(
+        code="torgiopen",
+        name="Торги по продаже — агрегатор Торги.Открыто",
+        source_type=SourceType.OPEN_DATA,
+        status=SourceStatus.NOT_CONNECTED,
+        fetch_method="Публичный JSON API https://torgiopen.ru/api/lots, без ключа",
+        unavailability_reason="Коннектор не реализован; результаты не подменяются фиктивными записями",
+    ),
+    dict(
         code="open_data_gov",
         name="Открытые данные (data.gov.ru и аналоги)",
         source_type=SourceType.OPEN_DATA,
