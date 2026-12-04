@@ -111,8 +111,21 @@ def build_profile_relevance(tenders: Iterable, filters: dict, document_matches: 
 
         okpd2_codes = [str(value) for value in _as_list(filters.get("okpd2_codes"))]
         if okpd2_codes:
-            code = str(tender.okpd2 or "")
-            confirm(any(code.startswith(prefix) for prefix in okpd2_codes), f"ОКПД2: {code}")
+            available_codes = [str(tender.okpd2 or "")]
+            for lot in (tender.lots or []):
+                if lot.okpd2:
+                    available_codes.append(str(lot.okpd2))
+                for item in (lot.items or []):
+                    if item.get("okpd2"):
+                        available_codes.append(str(item["okpd2"]))
+            matched_code = next(
+                (
+                    code for code in available_codes
+                    if any(code.startswith(prefix) for prefix in okpd2_codes)
+                ),
+                None,
+            )
+            confirm(matched_code is not None, f"ОКПД2: {matched_code or 'совпадений нет'}")
 
         if filters.get("min_nmck") is not None or filters.get("max_nmck") is not None:
             nmck = float(tender.nmck) if tender.nmck is not None else None
