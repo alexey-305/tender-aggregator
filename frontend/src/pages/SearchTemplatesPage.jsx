@@ -77,6 +77,8 @@ const EMPTY_FORM = {
   national_regime: [],
   national_regime_none: false,
   procurement_categories: [],
+  sme_participation_modes: [],
+  procurement_directions: [],
 };
 
 // Реальный баг (2026-12-03, правки пользователя "больше полей для фильтра в
@@ -318,6 +320,8 @@ export default function SearchTemplatesPage() {
       national_regime: filters.national_regime || [],
       national_regime_none: Boolean(filters.national_regime_none),
       procurement_categories: filters.procurement_categories || [],
+      sme_participation_modes: filters.sme_participation_modes || [],
+      procurement_directions: filters.procurement_directions || [],
       status: filters.status || "",
       min_nmck: filters.min_nmck ?? "",
       max_nmck: filters.max_nmck ?? "",
