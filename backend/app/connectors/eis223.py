@@ -533,6 +533,15 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
         or _text(_child(data, "protocolSignDate"))
         or _text(_child(data, "cancellationDate"))
     )
+    if protocol_date and len(protocol_date) > 10 and not any(mark in protocol_date[10:] for mark in ("+", "-", "Z")):
+        # В публичных XML 223-ФЗ дата-время обычно без offset. Берём смещение
+        # из реального timeZone заказчика (offset относительно МСК), если оно есть.
+        zone_offset = _protocol_int(_text(_child(data, "customer", "mainInfo", "timeZone", "offset")))
+        if zone_offset is not None and -12 <= zone_offset <= 12:
+            total_offset = 3 + zone_offset
+            sign = "+" if total_offset >= 0 else "-"
+            protocol_date += f"{sign}{abs(total_offset):02d}:00"
+
     source_guid = (
         _text(_child(root, "header", "guid"))
         or _text(_child(data, "guid"))
@@ -566,6 +575,8 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
             if _local(lot_block.tag) != "protocolLotApplications":
                 continue
             lot_elem = _child(lot_block, "lot")
+            if lot_elem is None:  # purchaseProtocolPAEP хранит поля лота прямо в protocolLotApplications
+                lot_elem = lot_block
             lot_raw = _xml_to_json(lot_elem) or {}
             currency = _text(_child(lot_elem, "currency", "code"))
             lot_item = {
@@ -640,7 +651,7 @@ def _parse_223_protocol_xml(raw: bytes, *, source_document_type: str | None = No
         "purchase_number": purchase_number,
         "protocol_number": protocol_number,
         "protocol_date": protocol_date,
-        "final_price": final_price if protocol_type == "final" or is_paep else None,
+        "final_price": final_price if protocol_type == "final" else None,
         "participants_count": participants_count,
         "commission_members": [],
         "applications": applications,
