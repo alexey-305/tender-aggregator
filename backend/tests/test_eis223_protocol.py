@@ -1,11 +1,12 @@
 """Реальные структуры публичных протоколов ЕИС 223-ФЗ (TFF-16.2)."""
 
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 import pytest
 from sqlalchemy import select
 
-from app.connectors.eis223 import _parse_223_protocol_xml
+from app.connectors.eis223 import _parse_223_protocol_xml, _xml_to_json
 from app.models import (
     Organization,
     ParticipantResult,
@@ -115,7 +116,7 @@ def test_parse_223_final_protocol_extracts_result_supplier_and_attachment():
     assert result["source_document_type"] == "purchaseProtocol"
     assert result["source_document_guid"] == "header-guid-1"
     assert result["final_price"] == 80
-    assert result["participants_count"] == 2
+    assert result["participants_count"] is None
     assert result["applications"][0]["supplier"]["name"] == "ООО Поставщик"
     assert result["applications"][0]["supplier"]["inn"] == "6450000000"
     assert result["applications"][0]["admitted"] is True
@@ -189,7 +190,7 @@ async def test_apply_223_final_protocol_saves_supplier_participant_and_attachmen
     assert float(participant.bid_price) == 80
     assert tender.winner_organization_id == supplier.id
     assert tender.final_price == 80
-    assert tender.participants_count == 2
+    assert tender.participants_count is None
     winner_change = (
         await db_session.execute(
             select(TenderChange).where(
@@ -273,3 +274,23 @@ def test_parse_223_lot_allocation_document_without_assuming_purchase_protocol_sc
     assert result["protocol_type"] == "lot_allocation"
     assert result["source_document_guid"] == "lot-allocation-guid"
     assert result["raw_data"]["allocationInfo"]["lotGuid"] == "lot-1"
+
+
+def test_xml_to_json_preserves_leaf_attributes_and_repeated_elements():
+    root = ET.fromstring(
+        '<root><accepted code="decision">T</accepted>'
+        '<items><item id="1"/><item id="2"/></items></root>'
+    )
+
+    assert _xml_to_json(root) == {
+        "accepted": {"#text": "T", "@code": "decision"},
+        "items": {"item": [{"@id": "1"}, {"@id": "2"}]},
+    }
+
+
+def test_protocol_participant_count_is_unknown_when_some_applications_are_anonymous():
+    result = _parse_223_protocol_xml(FINAL_PROTOCOL, source_document_type="purchaseProtocol")
+
+    # There are two application rows, but only one disclosed INN. Counting
+    # rows as distinct suppliers would fabricate the number of participants.
+    assert result["participants_count"] is None
