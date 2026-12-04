@@ -187,6 +187,7 @@ class TenderLotOut(BaseModel):
     ktru: str | None = None
     quantity: float | None = None
     unit: str | None = None
+    items: list[dict] | None = None
 
 
 class TenderBase(BaseModel):
