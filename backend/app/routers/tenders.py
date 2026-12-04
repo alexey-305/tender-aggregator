@@ -500,9 +500,9 @@ async def list_tender_protocols(tender_id: uuid.UUID, db: AsyncSession = Depends
     if tender is None:
         raise HTTPException(status_code=404, detail="Тендер не найден")
 
-    protocols = (
-        (await db.execute(select(TenderProtocol).where(TenderProtocol.tender_id == tender_id).order_by(TenderProtocol.published_at.desc()))
-        .scalars()
-        .all()
+    result = await db.execute(
+        select(TenderProtocol)
+        .where(TenderProtocol.tender_id == tender_id)
+        .order_by(TenderProtocol.published_at.desc())
     )
-    return protocols
+    return result.scalars().all()
