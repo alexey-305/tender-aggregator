@@ -632,11 +632,11 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
               </>
             )}
 
-            {p.attachments?.length > 0 && (
+            {(p.attachments?.length > 0 || p.file_url) && (
               <div className="detail-protocol__attachments">
                 <div className="detail-protocol__subtitle">Файлы протокола</div>
                 <ul className="detail-documents">
-                  {p.attachments.map((file, i) => (
+                  {(p.attachments?.length ? p.attachments : [{ file_name: "Файл протокола", url: p.file_url }]).map((file, i) => (
                     <li key={file.content_uid || file.url || i}>
                       {file.url ? (
                         <a href={file.url} target="_blank" rel="noreferrer">
