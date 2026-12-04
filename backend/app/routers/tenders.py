@@ -5,7 +5,7 @@ from io import BytesIO
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import Text, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from openpyxl import Workbook
@@ -13,7 +13,7 @@ from openpyxl.styles import Font
 
 from app.database import get_db
 from app.deps import get_optional_current_account_id
-from app.models import ChangeKind, Organization, ProcedureType, Tender, TenderChange, TenderDocument, TenderFavorite, TenderLaw, TenderProtocol, TenderStatus
+from app.models import ChangeKind, Organization, ProcedureType, Tender, TenderChange, TenderDocument, TenderFavorite, TenderLaw, TenderProtocol, TenderStatus, TenderLot
 from app.schemas import TenderChangeOut, TenderExportRequest, TenderListResponse, TenderOut, TenderProtocolOut, TenderUpdate
 from app.services.search_index import IndexUnavailableError, search_tenders
 from app.services.document_matches import build_document_matches
@@ -273,10 +273,17 @@ async def list_tenders(
             stmt = stmt.where(favorite_condition)
             count_stmt = count_stmt.where(favorite_condition)
     if okpd2:
-        # Префиксное совпадение, как у реальных сервисов мониторинга закупок
-        # (Тендерплан/Сельдон) — "26" должен находить и "26.20.11", а не
-        # только точное "26".
-        okpd2_condition = Tender.okpd2.ilike(f"{okpd2}%")
+        # Префиксное совпадение по ОКПД2 в карточке, лоте и каждой вложенной
+        # позиции lotItems (223-ФЗ). Иначе фильтр теряет все позиции, кроме
+        # первой, которую старые поля Tender/TenderLot могли представить.
+        lot_items_text = cast(TenderLot.items, Text)
+        lot_match = select(TenderLot.tender_id).where(
+            or_(
+                TenderLot.okpd2.ilike(f"{okpd2}%"),
+                lot_items_text.ilike(f'%"okpd2"%"{okpd2}%'),
+            )
+        )
+        okpd2_condition = or_(Tender.okpd2.ilike(f"{okpd2}%"), Tender.id.in_(lot_match))
         stmt = stmt.where(okpd2_condition)
         count_stmt = count_stmt.where(okpd2_condition)
     if procedure_type:
