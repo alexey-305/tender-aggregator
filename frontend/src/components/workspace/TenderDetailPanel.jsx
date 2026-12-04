@@ -748,6 +748,7 @@ function renderOrderedBlocks(tender, documents, protocols, isFz44, changes = [])
               protocol: "Обновлён протокол",
               final_price: "Итоговая цена",
               participants_count: "Количество участников",
+              winner_organization: "Победитель закупки",
               payment_terms: "Условия оплаты",
               advance_percent: "Аванс",
               independent_guarantee_required: "Независимая гарантия",
