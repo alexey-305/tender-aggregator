@@ -272,6 +272,39 @@ async def test_won_223_competitive_with_final_protocol_gets_legal_deadline(db_se
 
 
 @pytest.mark.asyncio
+async def test_won_tender_with_cancelled_final_protocol_has_no_contract_reminder(db_session):
+    account = Account(name="Тест отменённого протокола")
+    db_session.add(account)
+    await db_session.flush()
+
+    tender = _tender(law=TenderLaw.FZ_223, procedure_type=ProcedureType.ELECTRONIC_AUCTION)
+    db_session.add(tender)
+    await db_session.flush()
+
+    published = datetime.now(timezone.utc) - timedelta(days=1)
+    db_session.add_all([
+        TenderProtocol(
+            tender_id=tender.id,
+            protocol_type="final",
+            protocol_number="FINAL-123",
+            published_at=published,
+        ),
+        TenderProtocol(
+            tender_id=tender.id,
+            protocol_type="cancellation",
+            protocol_number="FINAL-123",
+            published_at=published + timedelta(hours=2),
+            cancellation_reason="Протокол отменён заказчиком",
+        ),
+    ])
+    db_session.add(SavedTender(account_id=account.id, tender_id=tender.id, status=WorkboardStatus.WON))
+    await db_session.flush()
+
+    items = await collect_reminders_for_account(db_session, account.id)
+    assert items == []
+
+
+@pytest.mark.asyncio
 async def test_analysis_and_approval_statuses_are_not_reminded(db_session):
     # Только PREPARING_BID/SUBMITTED/WON порождают напоминания — ANALYSIS и
     # APPROVAL явно не упомянуты в тексте правок как источник email-уведомлений.
