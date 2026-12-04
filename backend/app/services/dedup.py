@@ -475,7 +475,14 @@ async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[
 async def _sync_protocol_participants(
     session: AsyncSession, *, tender: Tender, protocol: dict
 ) -> None:
-    """Создаёт подтверждённые связи поставщиков из раскрытых полей XML 223-ФЗ."""
+    """Создаёт агрегированные связи поставщиков из раскрытых полей XML 223-ФЗ.
+
+    В одной закупке участник может подать заявки по нескольким лотам.
+    tender_participants хранит одну строку на организацию и закупку, а
+    подробности по каждому лоту остаются в TenderProtocol.applications.
+    """
+    grouped: dict[str, dict] = {}
+    is_final = protocol.get("is_final") is True
     for application in protocol.get("applications") or []:
         supplier = application.get("supplier") or {}
         if not isinstance(supplier, dict):
@@ -487,6 +494,35 @@ async def _sync_protocol_participants(
             # Не создаём организацию с выдуманным названием или неполным ИНН.
             continue
 
+        record = grouped.setdefault(inn, {
+            "supplier": supplier,
+            "prices": [],
+            "ranks": [],
+            "is_winner": False,
+            "is_disqualified": False,
+            "is_lost": False,
+        })
+        price = next(
+            (application.get(key) for key in ("final_price", "price", "last_price") if application.get(key) is not None),
+            None,
+        )
+        if price is not None:
+            record["prices"].append(float(price))
+        if application.get("rating") is not None:
+            record["ranks"].append(int(application["rating"]))
+        winner = is_final and (
+            application.get("is_winner") is True
+            or (application.get("rating") == 1 and application.get("admitted") is True)
+        )
+        record["is_winner"] = record["is_winner"] or winner
+        record["is_disqualified"] = record["is_disqualified"] or application.get("admitted") is False
+        record["is_lost"] = record["is_lost"] or (
+            is_final and application.get("rating") is not None and application["rating"] > 1
+        )
+
+    winner_organization_ids: set[uuid.UUID] = set()
+    for inn, record in grouped.items():
+        supplier = record["supplier"]
         organization_result = await session.execute(
             select(Organization)
             .where(Organization.inn == inn)
@@ -497,8 +533,8 @@ async def _sync_protocol_participants(
         if organization is None:
             organization = Organization(
                 inn=inn,
-                name=name[:512],
-                full_name=str(supplier.get("fullName") or name)[:4000],
+                name=str(supplier.get("name") or supplier.get("fullName") or supplier.get("shortName"))[:512],
+                full_name=str(supplier.get("fullName") or supplier.get("name") or "")[:4000] or None,
                 kpp=str(supplier.get("kpp") or "")[:9] or None,
                 ogrn=str(supplier.get("ogrn") or "")[:15] or None,
                 region=supplier.get("region"),
@@ -517,23 +553,18 @@ async def _sync_protocol_participants(
             if not organization.full_name and supplier.get("fullName"):
                 organization.full_name = str(supplier["fullName"])[:4000]
 
-        is_winner = protocol.get("is_final") is True and (
-            application.get("is_winner") is True
-            or (application.get("rating") == 1 and application.get("admitted") is True)
-        )
-        if is_winner:
+        if record["is_winner"]:
             result = ParticipantResult.WON
-        elif application.get("admitted") is False:
+            winner_organization_ids.add(organization.id)
+        elif record["is_disqualified"]:
             result = ParticipantResult.DISQUALIFIED
-        elif protocol.get("is_final") and application.get("rating") is not None and application["rating"] > 1:
+        elif record["is_lost"]:
             result = ParticipantResult.LOST
         else:
             result = ParticipantResult.PENDING
 
-        price = next(
-            (application.get(key) for key in ("final_price", "price", "last_price") if application.get(key) is not None),
-            None,
-        )
+        bid_price = sum(record["prices"]) if record["prices"] else None
+        rank = min(record["ranks"]) if record["ranks"] else None
         participant_result = await session.execute(
             select(TenderParticipant)
             .where(
@@ -544,24 +575,27 @@ async def _sync_protocol_participants(
         )
         participant = participant_result.scalar_one_or_none()
         if participant is None:
-            participant = TenderParticipant(
+            session.add(TenderParticipant(
                 tender_id=tender.id,
                 organization_id=organization.id,
-                bid_price=price,
-                rank=application.get("rating"),
+                bid_price=bid_price,
+                rank=rank,
                 result=result,
-            )
-            session.add(participant)
+            ))
         else:
-            if price is not None:
-                participant.bid_price = price
-            if application.get("rating") is not None:
-                participant.rank = application["rating"]
-            if result != ParticipantResult.PENDING:
+            if bid_price is not None:
+                participant.bid_price = bid_price
+            if rank is not None:
+                participant.rank = rank
+            if is_final or result != ParticipantResult.PENDING:
                 participant.result = result
 
-        if is_winner and tender.winner_organization_id != organization.id:
-            tender.winner_organization_id = organization.id
+    # Одна карточка закупки может иметь несколько победителей по разным
+    # лотам. Единственного winner_organization назначаем только если он один.
+    if is_final and len(winner_organization_ids) == 1:
+        tender.winner_organization_id = next(iter(winner_organization_ids))
+    elif is_final and len(winner_organization_ids) > 1:
+        tender.winner_organization_id = None
 
 
 async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None:
