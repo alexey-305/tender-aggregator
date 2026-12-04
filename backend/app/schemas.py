@@ -349,6 +349,8 @@ class TenderListResponse(BaseModel):
     page: int
     page_size: int
     search_engine: str = "postgres"  # "opensearch" | "postgres" — честно, какой движок реально искал
+    # True when OpenSearch has more matches than its 10,000-result retrieval window.
+    search_limit_reached: bool = False
     # Ключ — str(tender_id), значение — фрагмент текста вложения с найденным
     # совпадением (с <em>-разметкой от OpenSearch). Непусто только когда
     # search_engine == "opensearch" и совпадение подсвечено в тексте
