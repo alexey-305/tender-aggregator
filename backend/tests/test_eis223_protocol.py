@@ -1,5 +1,7 @@
 """Реальные структуры публичных протоколов ЕИС 223-ФЗ (TFF-16.2)."""
 
+from pathlib import Path
+
 import pytest
 from sqlalchemy import select
 
@@ -194,3 +196,22 @@ async def test_apply_223_final_protocol_saves_supplier_participant_and_attachmen
         )
     ).scalar_one()
     assert document.file_url == "https://zakupki.gov.ru/file.pdf"
+
+
+
+def test_parse_real_public_eis_223_protocol_fixture():
+    fixture = Path(__file__).parent / "fixtures" / "223_protocol_real.xml"
+    result = _parse_223_protocol_xml(fixture.read_bytes(), source_document_type="purchaseProtocol")
+
+    assert result["purchase_number"] == "32616511806"
+    assert result["protocol_number"] == "32616511806-01"
+    assert result["source_type_code"] == "250385"
+    assert result["source_type_name"] == "Итоговый протокол"
+    assert result["protocol_type"] == "final"
+    assert result["participants_count"] == 1
+    assert result["applications"][0]["app_number"] == "1"
+    assert result["applications"][0]["rating"] == 1
+    assert result["applications"][0]["admitted"] is True
+    assert result["final_price"] == 124000
+    assert result["attachments"][0]["file_name"] == "Протокол.PDF"
+    assert result["attachments"][0]["url"].startswith("https://zakupki.gov.ru/223/filestore/")
