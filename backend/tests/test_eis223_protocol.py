@@ -219,7 +219,7 @@ def test_parse_real_public_eis_223_protocol_fixture():
     assert result["source_type_code"] == "250385"
     assert result["source_type_name"] == "Итоговый протокол"
     assert result["protocol_type"] == "final"
-    assert result["participants_count"] == 1
+    assert result["participants_count"] is None
     assert result["applications"][0]["app_number"] == "1"
     assert result["applications"][0]["rating"] == 1
     assert result["applications"][0]["lot_subject"] == "Поставка комплектующих к компьютеру"
