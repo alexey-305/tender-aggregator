@@ -211,6 +211,7 @@ def test_parse_real_public_eis_223_protocol_fixture():
     assert result["participants_count"] == 1
     assert result["applications"][0]["app_number"] == "1"
     assert result["applications"][0]["rating"] == 1
+    assert result["applications"][0]["lot_subject"] == "Поставка комплектующих к компьютеру"
     assert result["applications"][0]["admitted"] is True
     assert result["final_price"] == 124000
     assert result["attachments"][0]["file_name"] == "Протокол.PDF"
