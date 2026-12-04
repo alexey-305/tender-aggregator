@@ -1,6 +1,18 @@
 """Реальные структуры публичных протоколов ЕИС 223-ФЗ (TFF-16.2)."""
 
+from sqlalchemy import select
+
 from app.connectors.eis223 import _parse_223_protocol_xml
+from app.models import (
+    Organization,
+    ParticipantResult,
+    Tender,
+    TenderDocument,
+    TenderLaw,
+    TenderParticipant,
+    TenderProtocol,
+)
+from app.services.dedup import apply_protocol
 
 
 FINAL_PROTOCOL = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -129,3 +141,58 @@ def test_parse_223_protocol_cancellation_is_an_event_not_a_final_protocol():
     assert result["source_document_guid"] == "cancel-guid"
     assert result["cancellation_reason"] == "Техническая ошибка"
     assert result["final_price"] is None
+
+
+
+import pytest
+
+
+@pytest.mark.asyncio
+async def test_apply_223_final_protocol_saves_supplier_participant_and_attachment(db_session):
+    tender = Tender(
+        registry_number="32616511806",
+        title="Поставка комплектующих",
+        subject="Поставка комплектующих",
+        law=TenderLaw.FZ_223,
+    )
+    db_session.add(tender)
+    await db_session.flush()
+
+    protocol = _parse_223_protocol_xml(FINAL_PROTOCOL, source_document_type="purchaseProtocol")
+    await apply_protocol(db_session, protocol)
+    await db_session.commit()
+
+    saved_protocol = (
+        await db_session.execute(
+            select(TenderProtocol).where(TenderProtocol.tender_id == tender.id)
+        )
+    ).scalar_one()
+    assert saved_protocol.protocol_type == "final"
+    assert saved_protocol.source_document_guid == "header-guid-1"
+    assert saved_protocol.source_type_code == "250385"
+    assert saved_protocol.raw_data["registrationNumber"] == "32616511806-01"
+    assert saved_protocol.attachments[0]["content_uid"] == "file-uid"
+
+    supplier = (
+        await db_session.execute(select(Organization).where(Organization.inn == "6450000000"))
+    ).scalar_one()
+    participant = (
+        await db_session.execute(
+            select(TenderParticipant).where(
+                TenderParticipant.tender_id == tender.id,
+                TenderParticipant.organization_id == supplier.id,
+            )
+        )
+    ).scalar_one()
+    assert participant.result == ParticipantResult.WON
+    assert float(participant.bid_price) == 80
+    assert tender.winner_organization_id == supplier.id
+    assert tender.final_price == 80
+    assert tender.participants_count == 2
+
+    document = (
+        await db_session.execute(
+            select(TenderDocument).where(TenderDocument.tender_id == tender.id)
+        )
+    ).scalar_one()
+    assert document.file_url == "https://zakupki.gov.ru/file.pdf"
