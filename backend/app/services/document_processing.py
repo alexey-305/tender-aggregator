@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from pathlib import Path
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,6 +46,20 @@ async def process_document(session: AsyncSession, document: TenderDocument) -> b
         text = extract_text(content, document.file_name)
     except DocumentTextError as exc:
         logger.warning("[doc %s] не удалось извлечь текст из %s: %s", document.id, document.file_name, exc)
+        return False
+
+    if text is None:
+        suffix = Path(document.file_name).suffix.lower()
+        supported = {
+            ".pdf", ".doc", ".docx", ".xls", ".xlsx",
+            ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp",
+        }
+        if suffix not in supported:
+            document.processing_error = f"Неподдерживаемый формат файла: {suffix or 'без расширения'}"
+        else:
+            document.processing_error = "Текст не обнаружен: пустой документ или OCR не распознал содержимое"
+        document.needs_reprocessing = False
+        logger.warning("[doc %s] %s (%s)", document.id, document.processing_error, document.file_name)
         return False
 
     content_hash = hashlib.sha256(content).hexdigest()
@@ -95,6 +110,7 @@ async def process_document(session: AsyncSession, document: TenderDocument) -> b
         document.extracted_text = text
         document.is_indexed = True
         document.needs_reprocessing = False
+        document.processing_error = None
         # Первичная индексация может сделать ранее загруженную закупку
         # совпадающей с поисковым профилем только по содержимому вложения.
         # Фиксируем событие, чтобы следующий цикл мониторинга повторно
@@ -117,6 +133,7 @@ async def process_pending_documents(session: AsyncSession) -> int:
                 select(TenderDocument)
                 .where(
                     TenderDocument.is_current.is_(True),
+                    TenderDocument.processing_error.is_(None),
                     or_(
                         TenderDocument.is_indexed.is_(False),
                         TenderDocument.needs_reprocessing.is_(True),
@@ -179,7 +196,7 @@ async def mark_documents_for_reprocessing(
             TenderDocument.is_current.is_(True),
             TenderDocument.needs_reprocessing.is_(False),
         )
-        .values(needs_reprocessing=True)
+        .values(needs_reprocessing=True, processing_error=None)
     )
     if tender_id is not None:
         stmt = stmt.where(TenderDocument.tender_id == tender_id)
