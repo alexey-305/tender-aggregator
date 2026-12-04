@@ -417,19 +417,14 @@ async def _sync_documents(session: AsyncSession, *, tender_id: uuid.UUID, docume
 
 async def _sync_lots(session: AsyncSession, *, tender_id: uuid.UUID, lots: list[dict]) -> list[str]:
     """
-    Создаёт TenderLot по каждой позиции закупки из card.lots (сейчас реально
-    заполняет только коннектор ЕИС — purchaseObjectsInfo/
-    notDrugPurchaseObjectsInfo из извещения, см.
-    app/connectors/eis.py:_parse_purchase_objects). Это не "лоты" в смысле
-    223-ФЗ, а построчные позиции одной закупки 44-ФЗ — модель TenderLot уже
-    существовала и подошла без изменений схемы.
+    Сохраняет TenderLot по каждой позиции/лоту из card.lots. Для 44-ФЗ это
+    строки purchaseObjectsInfo, для 223-ФЗ — верхний уровень lots/lotData;
+    вложенные lotItems 223-ФЗ хранятся в TenderLot.items как отдельный список
+    с нормализованными полями и исходным XML-представлением.
 
-    Идемпотентно по (tender_id, lot_number): при повторном заборе того же
-    извещения не плодит дубликаты позиций. Если ЕИС в новой версии извещения
-    изменит сами позиции (не только количество записей) — это уже реальное
-    расхождение, которое честнее показать как отдельную задачу на будущее
-    (обновление state существующих строк), а не молча перезаписывать то, что
-    могло быть вручную помечено пользователем.
+    Идемпотентно по (tender_id, lot_number): повторный sync не создаёт
+    дубликаты. При изменении вложенного состава lotItems обновляет JSON и
+    добавляет запись TenderChange.
     """
     existing_numbers = {
         row[0]
