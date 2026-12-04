@@ -12,9 +12,11 @@
 3. Для протоколов используется самостоятельный набор актуальных публичных
    documentType223 из nsiDocumentTypes223, хранящийся в
    settings.eis_document_types_223_protocols.
-4. fetch_protocols поддерживает реальные корни purchaseProtocol,
-   purchaseProtocolPAEP и protocolCancellation. Протоколы разбираются
-   _parse_223_protocol_xml; неизвестные поля сохраняются в raw_data,
+4. fetch_protocols поддерживает purchaseProtocol, purchaseProtocolPAEP,
+   protocolCancellation и protocolLotAllocation. Для lotAllocation используется
+   общий разбор фактического Data-блока без предположения о схеме
+   purchaseProtocol. Протоколы разбираются _parse_223_protocol_xml;
+   неизвестные поля сохраняются в raw_data,
    криптографические подписи исключаются, приложения сохраняются отдельно.
 5. type/typeName внутри XML — код и название формы протокола, а не
    documentType223 из справочника ЕИС. Они сохраняются раздельно.
