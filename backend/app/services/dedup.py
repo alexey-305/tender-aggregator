@@ -673,6 +673,7 @@ async def apply_protocol(session: AsyncSession, protocol: dict) -> Tender | None
         "source_type_code": protocol.get("source_type_code"),
         "source_type_name": protocol.get("source_type_name"),
         "cancellation_reason": protocol.get("cancellation_reason"),
+        "cancellation_date": _parse_protocol_dt(protocol.get("cancellation_date")),
         "attachments": protocol.get("attachments") or [],
         "lots": protocol.get("lots") or [],
         "raw_data": protocol.get("raw_data"),
