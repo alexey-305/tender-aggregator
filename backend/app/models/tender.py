@@ -185,6 +185,10 @@ class TenderLot(UUIDPrimaryKeyMixin, Base):
     ktru: Mapped[str | None] = mapped_column(String(32), nullable=True)
     quantity: Mapped[float | None] = mapped_column(Numeric(18, 3), nullable=True)
     unit: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Полный перечень товарных позиций внутри лота 223-ФЗ. TenderLot остаётся
+    # уровнем лота, а вложенные lotItems хранятся отдельно в JSON без потери
+    # нескольких позиций, ОКПД2/ОКВЭД2 и исходных XML-полей.
+    items: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
 
 class TenderDocument(UUIDPrimaryKeyMixin, Base):
