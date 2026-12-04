@@ -49,6 +49,61 @@ class Settings(BaseSettings):
         "purchaseNoticeZPESMBO",
     ]
 
+    # Актуальные публичные документы протоколов из реального справочника
+    # nsiDocumentTypes223 (RI223, distributedPublicly=true, actual=true).
+    # Перебираются отдельно от извещений: один getDocsByOrgRegion-запрос
+    # принимает только один documentType223.
+    eis_document_types_223_protocols: list[str] = [
+        "purchaseProtocolEvasionAESMBO",
+        "purchaseProtocolRZZKESMBO",
+        "purchaseProtocolRejectionZKESMBO",
+        "purchaseProtocolRZOA",
+        "purchaseProtocolCollationAESMBO",
+        "purchaseProtocolSummingupZPESMBO",
+        "purchaseProtocolRZOK",
+        "purchaseProtocolRZ2AE94FZ",
+        "protocolLotAllocation",
+        "purchaseProtocolEvasionZKESMBO",
+        "purchaseProtocolVK",
+        "purchaseProtocolZRPZZPESMBO",
+        "purchaseProtocolSummingupKESMBO",
+        "purchaseProtocolRZ1AESMBO",
+        "purchaseProtocolFCDZPESMBO",
+        "purchaseProtocolCCZKESMBO",
+        "purchaseProtocolPAAE",
+        "purchaseProtocolRZ1AE94FZ",
+        "purchaseProtocolRZ2AESMBO",
+        "purchaseProtocolFCODZPESMBO",
+        "purchaseProtocolAdditionalCollationKESMBO",
+        "purchaseProtocolRZ1ZPESMBO",
+        "purchaseProtocol",
+        "purchaseProtocolFKVOKESMBO",
+        "purchaseProtocolSummingupAESMBO",
+        "purchaseProtocolRejectionKESMBO",
+        "purchaseProtocolRZ1KESMBO",
+        "purchaseProtocolFCDKESMBO",
+        "purchaseProtocolSummingupZKESMBO",
+        "purchaseProtocolCCKESMBO",
+        "purchaseProtocolCCAESMBO",
+        "purchaseProtocolRejectionZPESMBO",
+        "purchaseProtocolPAAE94FZ",
+        "purchaseProtocolRZ2ZPESMBO",
+        "purchaseProtocolCCZPESMBO",
+        "purchaseProtocolFCODKESMBO",
+        "purchaseProtocolZRPZZKESMBO",
+        "purchaseProtocolOSZ",
+        "purchaseProtocolRZ2KESMBO",
+        "purchaseProtocolRejectionAESMBO",
+        "purchaseProtocolPAOA",
+        "purchaseProtocolZK",
+        "purchaseProtocolRZAE",
+        "protocolCancellation",
+        "purchaseProtocolZRPZAESMBO",
+        "purchaseProtocolEvasionZPESMBO",
+        "purchaseProtocolEvasionKESMBO",
+        "purchaseProtocolPAEP",
+    ]
+
     # JWT. jwt_secret ОБЯЗАТЕЛЬНО переопределяется своим значением в .env для
     # любого окружения, кроме локальной разработки на одной машине —
     # дефолт ниже не секрет, он намеренно явно отличим от настоящего ключа.
